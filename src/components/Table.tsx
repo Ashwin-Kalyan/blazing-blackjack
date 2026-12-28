@@ -17,7 +17,7 @@ function FeltPrint({ rules }: { rules: Rules }) {
   const freeBet = rules.mode === 'freeBet'
   const heading = madness
     ? 'DOUBLE DOWN MADNESS'
-    : freeBet ? 'FREE DOUBLE BLAZING BLACKJACK' : 'BLACKJACK PAYS 3 TO 2'
+    : freeBet ? 'FREE BET BLACKJACK' : 'BLACKJACK PAYS 3 TO 2'
   return (
     <svg
       className="felt-print"
@@ -28,7 +28,7 @@ function FeltPrint({ rules }: { rules: Rules }) {
       <defs>
         <path id="bjArc" d="M 150 330 A 400 330 0 0 1 850 330" fill="none" />
       </defs>
-      <text className={`fp-main ${freeBet || madness ? 'long' : ''}`}>
+      <text className={`fp-main ${madness ? 'long' : ''}`}>
         <textPath href="#bjArc" startOffset="50%" textAnchor="middle">
           {heading}
         </textPath>

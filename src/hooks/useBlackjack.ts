@@ -11,9 +11,16 @@ import type {
 } from '../types'
 import { Shoe } from '../game/deck'
 import { handValue, isBust, isNaturalBlackjack } from '../game/handValue'
-import { EMPTY_SIDE_BETS, evaluatePush22, evaluateSideBets, sideBetTotal } from '../game/sideBets'
+import {
+  EMPTY_SIDE_BETS,
+  SIDE_BETS_BY_MODE,
+  evaluatePotOfGold,
+  evaluatePush22,
+  evaluateSideBets,
+  sideBetTotal,
+} from '../game/sideBets'
 import { blackjackOdds, blackjackPayout, madnessStrategy } from '../game/doubleDownMadness'
-import { isFreeDoubleEligible, isFreeSplitEligible } from '../game/freeBet'
+import { countFreeBetTokens, isFreeDoubleEligible, isFreeSplitEligible } from '../game/freeBet'
 import { basicStrategy, type Advice } from '../game/strategy'
 import {
   DEFAULT_RULES,
@@ -165,6 +172,7 @@ export function useBlackjack(
       cards: [],
       bet,
       freeAmount: 0,
+      freeBetTokens: 0,
       done: false,
       doubled: false,
       splitAces: false,
@@ -210,15 +218,37 @@ export function useBlackjack(
 
   // ---- Settlement ---------------------------------------------------------
 
+  const settleOpeningSideBets = useCallback(() => {
+    const s = stateRef.current
+    const results = evaluateSideBets(s.hands[0].cards, s.dealer.cards[0], s.sideBets)
+    if (results.length === 0) return false
+    update((st) => ({
+      ...st,
+      sideResults: [...st.sideResults, ...results],
+      bankroll: st.bankroll + results.reduce((sum, result) => sum + result.bet + result.net, 0),
+      roundNet: st.roundNet + results.reduce((sum, result) => sum + result.net, 0),
+    }))
+    return true
+  }, [update])
+
   const finishRound = useCallback((hands: PlayerHand[], payouts: number, net: number, message: string) => {
     update((s) => {
-      const push22Results = evaluatePush22(handValue(s.dealer.cards).total, s.sideBets.push22)
-      const roundNet = s.roundNet + net + push22Results.reduce((sum, result) => sum + result.net, 0)
-      const sideReturn = push22Results.reduce((sum, result) => sum + result.bet + result.net, 0)
+      const { total, blackjack } = handValue(s.dealer.cards)
+      // Madness can end before the player gets a second card.
+      const incompleteOpeningResults = s.mode === 'doubleDownMadness' && hands[0].cards.length < 2
+        ? evaluateSideBets(hands[0].cards, s.dealer.cards[0], s.sideBets, blackjack ? 'refund' : 'loss')
+        : []
+      const closingSideResults = [
+        ...incompleteOpeningResults,
+        ...evaluatePush22(total, s.sideBets.push22),
+        ...evaluatePotOfGold(countFreeBetTokens(hands), blackjack, s.sideBets.potOfGold),
+      ]
+      const roundNet = s.roundNet + net + closingSideResults.reduce((sum, result) => sum + result.net, 0)
+      const sideReturn = closingSideResults.reduce((sum, result) => sum + result.bet + result.net, 0)
       return {
         ...s,
         hands,
-        sideResults: [...s.sideResults, ...push22Results],
+        sideResults: [...s.sideResults, ...closingSideResults],
         bankroll: s.bankroll + payouts + sideReturn,
         roundNet,
         sessionNet: s.sessionNet + roundNet,
@@ -489,20 +519,8 @@ export function useBlackjack(
     drawToDealer(true)
     await sleep(DEAL_GAP)
 
-    // Blazing side bets use the opening deal. Push 22 uses the dealer's final hand.
-    if (!madness) {
-      const cur = stateRef.current
-      const sideResults = evaluateSideBets(cur.hands[0].cards, cur.dealer.cards[0], cur.sideBets)
-      if (sideResults.length > 0) {
-        update((st) => ({
-          ...st,
-          sideResults,
-          bankroll: st.bankroll + sideResults.reduce((sum, result) => sum + result.bet + result.net, 0),
-          roundNet: st.roundNet + sideResults.reduce((sum, result) => sum + result.net, 0),
-        }))
-        await sleep(REVEAL_GAP)
-      }
-    }
+    // Madness gets its second player card on a hit or double.
+    if (!madness && settleOpeningSideBets()) await sleep(REVEAL_GAP)
 
     // Insurance offer when the dealer shows an Ace.
     const opening = stateRef.current
@@ -517,7 +535,7 @@ export function useBlackjack(
     }
 
     await finishOpening()
-  }, [commit, drawToDealer, drawToPlayer, finishOpening, madness, newHand, rules.numDecks, update])
+  }, [commit, drawToDealer, drawToPlayer, finishOpening, madness, newHand, rules.numDecks, settleOpeningSideBets, update])
 
   // ---- Player actions -----------------------------------------------------
 
@@ -535,6 +553,8 @@ export function useBlackjack(
     const hand = stateRef.current.hands[idx]
     const { total, blackjack } = handValue(hand.cards)
 
+    if (madness && hand.cards.length === 2 && settleOpeningSideBets()) await sleep(REVEAL_GAP)
+
     if (madness && blackjack) {
       await payBlackjack(hand)
       return
@@ -544,7 +564,7 @@ export function useBlackjack(
     if (endAfterDraw || aceStart || total > 21 || (!madness && total === 21)) {
       await endHand(idx)
     }
-  }, [drawToPlayer, endHand, madness, payBlackjack])
+  }, [drawToPlayer, endHand, madness, payBlackjack, settleOpeningSideBets])
 
   const hit = useCallback(async () => {
     if (stateRef.current.phase !== 'playerTurn') return
@@ -578,7 +598,7 @@ export function useBlackjack(
       hands: st.hands.map((h, i) =>
         i === idx
           ? free
-            ? { ...h, freeAmount: h.freeAmount + wager, doubled: true }
+            ? { ...h, freeAmount: h.freeAmount + wager, freeBetTokens: h.freeBetTokens + 1, doubled: true }
             : { ...h, bet: h.bet + wager, doubled: true }
           : h,
       ),
@@ -617,6 +637,7 @@ export function useBlackjack(
     handB.splitAces = isAces
     handB.bet = freeSplit ? 0 : wager
     handB.freeAmount = freeSplit ? wager : 0
+    handB.freeBetTokens = freeSplit ? 1 : 0
 
     update((st) => {
       const hands = [...st.hands]
@@ -673,9 +694,13 @@ export function useBlackjack(
   const addToSide = useCallback(
     (key: SideBetKey, amount: number) => {
       update((s) => {
-        if (s.phase !== 'betting' || (key === 'push22') !== madness) return s
+        if (s.phase !== 'betting' || !SIDE_BETS_BY_MODE[s.mode].includes(key)) return s
         const committed = s.mainBet + sideBetTotal(s.sideBets)
-        const room = Math.min(amount, s.bankroll - committed)
+        // Keep the main-bet minimum available while a TriLux wager is staged.
+        const mainReserve = key === 'trilock' || s.sideBets.trilock > 0
+          ? Math.max(0, TABLE_MIN - s.mainBet)
+          : 0
+        const room = Math.min(amount, s.bankroll - committed - mainReserve)
         if (room <= 0) return s
         return {
           ...s,
@@ -684,7 +709,7 @@ export function useBlackjack(
         }
       })
     },
-    [madness, update],
+    [update],
   )
 
   const allIn = useCallback(() => {

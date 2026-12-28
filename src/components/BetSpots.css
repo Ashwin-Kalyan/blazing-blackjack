@@ -5,18 +5,28 @@
   gap: 1.1rem;
 }
 
-.table-madness .bet-spots {
-  flex-direction: row;
-  gap: clamp(0.6rem, 2vw, 1.1rem);
-}
+@media (min-width: 720px) {
+  .table-madness .bet-spots {
+    flex-direction: row;
+    gap: clamp(0.6rem, 2vw, 1.1rem);
+  }
 
-.table-madness .bet-spot.main {
-  width: clamp(9.5rem, 47vw, 18.75rem);
+  .table-madness .bet-spot.main {
+    width: 18.75rem;
+  }
 }
 
 .side-spots {
   display: flex;
   gap: clamp(0.6rem, 2vw, 1.6rem);
+}
+
+@media (max-width: 420px) {
+  .free-bet-spots {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    gap: 1.6rem 2.75rem;
+  }
 }
 
 .bet-spot {
@@ -98,6 +108,12 @@
   font: 700 clamp(0.9rem, 1.7vw, 1.2rem) 'Cinzel', serif;
 }
 
+.bet-spot .gold-token {
+  width: clamp(27px, 3.8vw, 36px);
+  margin-bottom: 2px;
+  font-size: clamp(0.9rem, 1.7vw, 1.2rem);
+}
+
 .bet-spot.side .spot-label {
   font-size: 0.6rem;
   letter-spacing: 0.06em;
@@ -160,6 +176,20 @@
   padding: 0.1rem 0.5rem;
   border-radius: 999px;
   background: rgba(6, 22, 14, 0.92);
+}
+
+.table-madness .side-spots:has(.spot-result) {
+  margin-bottom: 2rem;
+}
+
+.table-madness .spot-result {
+  top: calc(100% + 3px);
+  bottom: auto;
+  width: max-content;
+  max-width: 100%;
+  padding-inline: 0.3rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .bet-spot.is-won {

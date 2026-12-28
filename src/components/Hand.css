@@ -64,10 +64,18 @@
   font-style: normal;
 }
 
-.hand-bet .free-chip {
-  color: var(--ember-glow);
+.hand-bet.has-free-bet,
+.free-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.free-chip {
+  color: #ffe39c;
   font-weight: 600;
   letter-spacing: 0.03em;
+  white-space: nowrap;
 }
 
 /* Active hand spotlight */

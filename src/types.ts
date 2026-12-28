@@ -31,6 +31,8 @@ export interface PlayerHand {
    * costs the player nothing if it loses.
    */
   freeAmount: number
+  /** Gold coins earned by free splits and doubles that funded this hand. */
+  freeBetTokens: number
   /** True once the hand can take no more actions (stand / bust / doubled / 21). */
   done: boolean
   doubled: boolean
@@ -42,19 +44,19 @@ export interface PlayerHand {
   net?: number
 }
 
-export type SideBetKey = 'trilock' | 'fortune' | 'blazing' | 'push22'
+export type SideBetKey = 'trilock' | 'fortune' | 'blazing' | 'push22' | 'potOfGold'
 
 export type SideBets = Record<SideBetKey, number>
 
 export interface SideBetResult {
   key: SideBetKey
   label: string
-  /** Winning combination name, or null if it lost. */
+  /** Winning combination name, or null for any other outcome. */
   combo: string | null
-  /** Payout odds to one (e.g. 10 means 10:1). 0 when the bet loses. */
+  /** Payout odds to one (e.g. 10 means 10:1). */
   odds: number
   bet: number
-  /** Net profit (bet * odds) when winning, or -bet when losing. */
+  /** Net profit on a win, -bet on a loss, or 0 when the stake is returned. */
   net: number
   won: boolean
 }

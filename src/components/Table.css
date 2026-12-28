@@ -77,7 +77,7 @@
   letter-spacing: 6px;
 }
 
-/* Longer Free Double title — shrink so it fits the arc */
+/* Shrink the Double Down Madness title to fit the arc. */
 .fp-main.long {
   font-size: 33px;
   letter-spacing: 2px;

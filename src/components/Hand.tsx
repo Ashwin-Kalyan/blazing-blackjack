@@ -1,6 +1,7 @@
 import type { PlayerHand } from '../types'
 import { handValue } from '../game/handValue'
 import { PlayingCard } from './Card'
+import { GoldToken } from './Chips'
 import './Hand.css'
 
 interface ValueBadgeProps {
@@ -72,9 +73,17 @@ export function PlayerHandView({ hand, active, showResult, showDoubleMarker }: P
 
       <div className="hand-footer">
         <ValueBadge total={total} soft={soft} blackjack={blackjack && !hand.fromSplit} />
-        <span className="hand-bet">
+        <span className={`hand-bet ${hand.freeBetTokens > 0 ? 'has-free-bet' : ''}`}>
           ${hand.bet.toLocaleString()}
-          {hand.freeAmount > 0 && <em className="free-chip"> +${hand.freeAmount} FREE</em>}
+          {hand.freeBetTokens > 0 && (
+            <span className="free-chip">
+              {Array.from({ length: hand.freeBetTokens }, (_, index) => <GoldToken key={index} />)}
+              <span>+${hand.freeAmount.toLocaleString()} FREE</span>
+              <span className="sr-only">
+                {hand.freeBetTokens} {hand.freeBetTokens === 1 ? 'gold coin' : 'gold coins'}
+              </span>
+            </span>
+          )}
           {showDoubleMarker && hand.doubled && hand.freeAmount === 0 && <em> ×2</em>}
         </span>
       </div>

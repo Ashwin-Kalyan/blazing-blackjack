@@ -167,16 +167,6 @@
   font-size: clamp(1.15rem, 2.5vw, 1.8rem);
 }
 
-.brand-prefix {
-  font-family: 'Cinzel', serif;
-  font-weight: 700;
-  font-size: 0.46em;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--gold);
-  align-self: center;
-}
-
 .brand-blaze {
   background: linear-gradient(180deg, #ffe39c 0%, #ff8a3d 50%, #ff2f23 100%);
   -webkit-background-clip: text;

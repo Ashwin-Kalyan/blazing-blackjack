@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useBlackjack, LOAN_APR } from './hooks/useBlackjack'
 import { DEFAULT_RULES } from './game/payouts'
 import { sideBetTotal } from './game/sideBets'
@@ -10,9 +10,9 @@ import { CheatSheet } from './components/CheatSheet'
 import { LoanModal } from './components/LoanModal'
 import './App.css'
 
-/** Header logo mark — a flaming 7 in Classic, a 2× badge in Free Double. */
-function BrandMark({ freeBet }: { freeBet: boolean }) {
-  if (freeBet) {
+/** Header logo mark — a flaming 7 in Classic, a 2× badge in the other modes. */
+function BrandMark({ showDouble }: { showDouble: boolean }) {
+  if (showDouble) {
     return (
       <svg className="brand-mark" viewBox="0 0 44 44" aria-hidden>
         <defs>
@@ -91,6 +91,16 @@ export default function App() {
   const { state, rules, actionPending, penetration } = api
   const madness = rules.mode === 'doubleDownMadness'
   const freeBet = rules.mode === 'freeBet'
+
+  useEffect(() => {
+    if (!freeBet) return
+    const previousTitle = document.title
+    document.title = 'Free Bet Blackjack'
+    return () => {
+      document.title = previousTitle
+    }
+  }, [freeBet])
+
   const penetrationPct = Math.round(penetration * 100)
   const cardsLeft = Math.max(0, Math.round(rules.numDecks * 52 * (1 - penetration)))
 
@@ -134,11 +144,10 @@ export default function App() {
         <div className="topbar-leading">
           <GameMenu mode={rules.mode} canSwitch={canEditRules} onSelect={api.selectMode} />
           <div className={`brand ${madness ? 'brand-madness' : ''}`}>
-            <BrandMark freeBet={freeBet || madness} />
+            <BrandMark showDouble={freeBet || madness} />
             <div className="brand-text">
               <h1>
-                {freeBet && <span className="brand-prefix">Free Double</span>}
-                <span className="brand-blaze">{madness ? 'Double Down Madness' : 'Blazing'}</span>
+                <span className="brand-blaze">{madness ? 'Double Down Madness' : freeBet ? 'Free Bet' : 'Blazing'}</span>
                 <span className="brand-bj">Blackjack</span>
               </h1>
               <span className="brand-tag">

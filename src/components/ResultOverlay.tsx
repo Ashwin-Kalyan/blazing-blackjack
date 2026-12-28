@@ -51,7 +51,7 @@ export function ResultOverlay({ state, rules }: ResultOverlayProps) {
           {state.sideResults.map((r) => (
             <li key={r.key} className="result-line">
               <span className="rl-label">{r.label}</span>
-              <span className="rl-combo">{r.won ? r.combo : 'no win'}</span>
+              <span className="rl-combo">{r.won ? r.combo : r.net === 0 ? 'stake returned' : 'no win'}</span>
               <span className={`rl-amt ${r.net >= 0 ? 'pos' : 'neg'}`}>{money(r.net)}</span>
             </li>
           ))}

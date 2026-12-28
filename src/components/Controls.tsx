@@ -154,6 +154,8 @@ export function Controls({
   // playerTurn (and transient dealing/dealerTurn — buttons disabled)
   const live = phase === 'playerTurn' && !actionPending
   const activeHand = state.hands[state.activeHandIndex]
+  const openingWagersPending = madness && activeHand?.cards.length === 1 &&
+    (state.sideBets.trilock > 0 || state.sideBets.fortune > 0)
   return (
     <div className={`controls ${madness ? 'controls-madness' : ''}`}>
       {coachOn && advice && live && (
@@ -163,6 +165,9 @@ export function Controls({
             <em className="coach-caveat"> · Free Bet play differs (shows classic)</em>
           )}
         </p>
+      )}
+      {live && openingWagersPending && (
+        <p className="coach-line">Standing on one card loses any TriLux or Fortune wagers.</p>
       )}
       <div className="action-row">
         <button className={`btn ${actionGlow('H')}`} onClick={api.hit} disabled={!live}>

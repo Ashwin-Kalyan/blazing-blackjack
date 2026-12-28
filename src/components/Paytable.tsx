@@ -1,10 +1,12 @@
 import {
   BLAZING_PAYTABLE,
   FORTUNE_PAYTABLE,
+  POT_OF_GOLD_PAYTABLE,
   PUSH_22_ODDS,
   TRILOCK_PAYTABLE,
   type PayoutRow,
 } from '../game/payouts'
+import { MADNESS_OPENING_BET_RULE, SIDE_BETS_BY_MODE } from '../game/sideBets'
 import type { Rules } from '../types'
 import './Paytable.css'
 
@@ -47,6 +49,7 @@ function Table({ title, blurb, rows, edge }: {
 export function Paytable({ open, onClose, rules }: PaytableProps) {
   const madness = rules.mode === 'doubleDownMadness'
   const freeBet = rules.mode === 'freeBet'
+  const sideBets = SIDE_BETS_BY_MODE[rules.mode]
   const dealerRule = rules.hitSoft17
     ? 'dealer hits soft 17'
     : 'dealer stands on all 17s'
@@ -64,38 +67,46 @@ export function Paytable({ open, onClose, rules }: PaytableProps) {
             ✕
           </button>
         </div>
-        {madness ? (
+        {freeBet && (
+          <Table
+            title="Pot of Gold"
+            blurb="Pays for free splits and free doubles across the round, even if your hands bust. The bet loses with zero tokens or a dealer natural blackjack."
+            rows={POT_OF_GOLD_PAYTABLE}
+          />
+        )}
+        {sideBets.includes('push22') && (
           <Table
             title="Push 22"
             blurb="Pays when the dealer finishes on 22, even if you bust or already won with a blackjack."
             rows={[{ combo: 'Dealer 22', odds: PUSH_22_ODDS }]}
-            edge={rules.numDecks === 6 ? '11.76%' : undefined}
+            edge={madness && rules.numDecks === 6 ? '11.76%' : undefined}
           />
-        ) : (
-          <>
-            <p className="pt-disclaimer">
-              Side bets use your first two cards and the dealer's upcard. Each pays
-              independently of your main hand. Payouts vary by casino.
-            </p>
-            <Table
-              title="Fortune Blackjack"
-              blurb="A renamed Lucky Lucky. The three-card total (and matching suits) decides the win."
-              rows={FORTUNE_PAYTABLE}
-              edge="~7.9%"
-            />
-            <Table
-              title="TriLux"
-              blurb="Poker-style scoring (the 21+3 family) on your two cards and the dealer upcard."
-              rows={TRILOCK_PAYTABLE}
-              edge="several %"
-            />
-            <Table
-              title="Blazing 7s"
-              blurb="Pays on the number of 7s among the three cards. Three suited 7s is the jackpot."
-              rows={BLAZING_PAYTABLE}
-              edge="high / progressive"
-            />
-          </>
+        )}
+        <p className="pt-disclaimer">
+          Opening side bets use your first two cards and the dealer’s upcard.{' '}
+          {madness ? MADNESS_OPENING_BET_RULE : 'They pay independently of your main hand. Payouts vary by casino.'}
+        </p>
+        {sideBets.includes('fortune') && (
+          <Table
+            title="Fortune Blackjack"
+            blurb="Pays on a three-card total of 19, 20 or 21, with higher payouts for certain 21s."
+            rows={FORTUNE_PAYTABLE}
+          />
+        )}
+        {sideBets.includes('trilock') && (
+          <Table
+            title="TriLux"
+            blurb="The flat TRI-01 schedule pays 9:1 for every qualifying three-card poker hand."
+            rows={TRILOCK_PAYTABLE}
+          />
+        )}
+        {sideBets.includes('blazing') && (
+          <Table
+            title="Blazing 7s"
+            blurb="Pays on the number of 7s among the three cards. Three suited 7s is the jackpot."
+            rows={BLAZING_PAYTABLE}
+            edge="high / progressive"
+          />
         )}
 
         <section className="pt-block">

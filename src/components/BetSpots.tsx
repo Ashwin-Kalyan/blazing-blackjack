@@ -1,7 +1,9 @@
 import type { SideBetKey } from '../types'
 import type { BlackjackApi } from '../hooks/useBlackjack'
-import { PUSH_22_ODDS } from '../game/payouts'
-import { ChipStack } from './Chips'
+import { countFreeBetTokens } from '../game/freeBet'
+import { FORTUNE_PAYOUTS, POT_OF_GOLD_PAYTABLE, PUSH_22_ODDS, TRILUX_PAYOUTS } from '../game/payouts'
+import { SIDE_BETS_BY_MODE } from '../game/sideBets'
+import { ChipStack, GoldToken } from './Chips'
 import './BetSpots.css'
 
 interface BetSpotsProps {
@@ -9,18 +11,21 @@ interface BetSpotsProps {
   selectedChip: number
 }
 
-const SIDE_SPOTS: { key: SideBetKey; label: string; top: string }[] = [
-  { key: 'trilock', label: 'TriLux', top: '100:1' },
-  { key: 'fortune', label: 'Fortune', top: '200:1' },
-  { key: 'blazing', label: 'Blazing 7s', top: '1000:1' },
-]
-
-const PUSH_22_SPOT = [{ key: 'push22', label: 'Push 22', top: `${PUSH_22_ODDS}:1` }] as const
+const SIDE_SPOTS: Record<SideBetKey, { label: string; top: string }> = {
+  trilock: { label: 'TriLux', top: `${TRILUX_PAYOUTS.straightFlush.odds}:1` },
+  fortune: { label: 'Fortune', top: `${FORTUNE_PAYOUTS.suitedSevens.odds}:1` },
+  blazing: { label: 'Blazing 7s', top: '1000:1' },
+  push22: { label: 'Push 22', top: `${PUSH_22_ODDS}:1` },
+  potOfGold: { label: 'Pot of Gold', top: `${POT_OF_GOLD_PAYTABLE[0].odds}:1` },
+}
 
 /** Original stylized emblems for each proprietary side bet. */
 function SideBetLogo({ which }: { which: SideBetKey }) {
   if (which === 'push22') {
     return <span className="push22-mark" aria-hidden>22</span>
+  }
+  if (which === 'potOfGold') {
+    return <GoldToken />
   }
   if (which === 'trilock') {
     // TriLux mark — a beveled blue triangular frame.
@@ -119,34 +124,40 @@ export function BetSpots({ api, selectedChip }: BetSpotsProps) {
   const { state, rules, addToMain, addToSide } = api
   const betting = state.phase === 'betting'
   const madness = rules.mode === 'doubleDownMadness'
+  const freeBet = rules.mode === 'freeBet'
+  const tokenCount = countFreeBetTokens(state.hands)
 
   return (
     <div className="bet-spots">
-      <div className="side-spots">
-        {(madness ? PUSH_22_SPOT : SIDE_SPOTS).map((spot) => {
-          const amount = state.sideBets[spot.key]
-          const result = state.sideResults.find((r) => r.key === spot.key)
+      <div className={`side-spots ${freeBet ? 'free-bet-spots' : ''}`}>
+        {SIDE_BETS_BY_MODE[rules.mode].map((key) => {
+          const { label, top } = SIDE_SPOTS[key]
+          const amount = state.sideBets[key]
+          const result = state.sideResults.find((r) => r.key === key)
+          const tokens = key === 'potOfGold' && amount > 0 && !betting
+            ? `${tokenCount} ${tokenCount === 1 ? 'token' : 'tokens'}`
+            : null
           return (
             <button
-              key={spot.key}
+              key={key}
               type="button"
               className={`bet-spot side ${amount > 0 ? 'is-funded' : ''} ${
-                result ? (result.won ? 'is-won' : 'is-lost') : ''
+                result?.won ? 'is-won' : result && result.net < 0 ? 'is-lost' : ''
               }`}
               disabled={!betting}
-              onClick={() => addToSide(spot.key, selectedChip)}
-              aria-label={`${spot.label} side bet, pays up to ${spot.top}${
+              onClick={() => addToSide(key, selectedChip)}
+              aria-label={`${label} side bet, pays up to ${top}${
                 amount > 0 ? `, $${amount} placed` : ''
-              }`}
+              }${tokens ? `, ${tokens}` : ''}`}
             >
-              <SideBetLogo which={spot.key} />
-              <span className="spot-label">{spot.label}</span>
-              <span className="spot-top">{spot.top}</span>
+              <SideBetLogo which={key} />
+              <span className="spot-label">{label}</span>
+              <span className="spot-top">{tokens ?? top}</span>
               {amount > 0 && <span className="spot-amount">${amount}</span>}
               <ChipStack amount={amount} />
               {result && (
                 <span className="spot-result">
-                  {result.won ? `${result.combo} +$${result.net}` : 'no win'}
+                  {result.won ? `${result.combo} +$${result.net}` : result.net === 0 ? 'stake returned' : 'no win'}
                 </span>
               )}
             </button>

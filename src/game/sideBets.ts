@@ -1,15 +1,24 @@
-import type { Card, Rank, SideBetKey, SideBetResult, SideBets } from '../types'
+import type { Card, GameMode, Rank, SideBetKey, SideBetResult, SideBets } from '../types'
 import { isRed } from './deck'
-import { PUSH_22_ODDS } from './payouts'
+import { FORTUNE_PAYOUTS, POT_OF_GOLD_PAYTABLE, PUSH_22_ODDS, TRILUX_PAYOUTS, type PayoutRow } from './payouts'
 
-export const EMPTY_SIDE_BETS: SideBets = { trilock: 0, fortune: 0, blazing: 0, push22: 0 }
+export const SIDE_BETS_BY_MODE: Record<GameMode, readonly SideBetKey[]> = {
+  classic: ['trilock', 'fortune', 'blazing'],
+  freeBet: ['trilock', 'fortune', 'push22', 'potOfGold'],
+  doubleDownMadness: ['trilock', 'fortune', 'push22'],
+}
+
+export const MADNESS_OPENING_BET_RULE =
+  'TriLux and Fortune settle when Hit or Double gives you your second card. Standing on one card loses those wagers. If the dealer has blackjack before you draw, your side bet stakes are returned.'
+
+export const EMPTY_SIDE_BETS: SideBets = { trilock: 0, fortune: 0, blazing: 0, push22: 0, potOfGold: 0 }
 
 export function sideBetTotal(bets: SideBets): number {
-  return bets.trilock + bets.fortune + bets.blazing + bets.push22
+  return bets.trilock + bets.fortune + bets.blazing + bets.push22 + bets.potOfGold
 }
 
 /**
- * Every side bet in Blazing Blackjack is evaluated on three cards:
+ * Opening side bets are evaluated on three cards:
  * the player's first two cards plus the dealer's upcard. They are graded
  * independently of the main blackjack hand and of each other.
  */
@@ -85,15 +94,11 @@ function countSevens(cards: Card[]): Card[] {
 
 export function evaluateTrilock(cards: ThreeCards): [string | null, number] {
   const flush = allSameSuit(cards)
-  const trips = allSameRank(cards)
-  const straight = isStraight3(cards)
-
-  if (trips && flush) return ['Suited Trips', 100]
-  if (straight && flush) return ['Straight Flush', 40]
-  if (trips) return ['Three of a Kind', 30]
-  if (straight) return ['Straight', 10]
-  if (flush) return ['Flush', 5]
-  return [null, 0]
+  let payout: PayoutRow | undefined
+  if (allSameRank(cards)) payout = TRILUX_PAYOUTS.threeOfAKind
+  else if (isStraight3(cards)) payout = flush ? TRILUX_PAYOUTS.straightFlush : TRILUX_PAYOUTS.straight
+  else if (flush) payout = TRILUX_PAYOUTS.flush
+  return payout ? [payout.combo, payout.odds] : [null, 0]
 }
 
 export function evaluateFortune(cards: ThreeCards): [string | null, number] {
@@ -102,15 +107,13 @@ export function evaluateFortune(cards: ThreeCards): [string | null, number] {
   const six78 = isRankSet(cards, ['6', '7', '8'])
   const totals = reachableTotals(cards)
 
-  if (sevens && flush) return ['Suited 7-7-7', 200]
-  if (six78 && flush) return ['Suited 6-7-8', 100]
-  if (sevens) return ['7-7-7', 50]
-  if (six78) return ['6-7-8', 20]
-  if (totals.has(21) && flush) return ['Suited 21', 10]
-  if (totals.has(21)) return ['Any 21', 3]
-  if (totals.has(20)) return ['Any 20', 2]
-  if (totals.has(19)) return ['Any 19', 2]
-  return [null, 0]
+  let payout: PayoutRow | undefined
+  if (sevens) payout = flush ? FORTUNE_PAYOUTS.suitedSevens : FORTUNE_PAYOUTS.sevens
+  else if (six78) payout = flush ? FORTUNE_PAYOUTS.suitedSixSevenEight : FORTUNE_PAYOUTS.sixSevenEight
+  else if (totals.has(21)) payout = flush ? FORTUNE_PAYOUTS.suitedTwentyOne : FORTUNE_PAYOUTS.twentyOne
+  else if (totals.has(20)) payout = FORTUNE_PAYOUTS.twenty
+  else if (totals.has(19)) payout = FORTUNE_PAYOUTS.nineteen
+  return payout ? [payout.combo, payout.odds] : [null, 0]
 }
 
 export function evaluateBlazing(cards: ThreeCards): [string | null, number] {
@@ -134,9 +137,10 @@ const LABELS: Record<SideBetKey, string> = {
   fortune: 'Fortune',
   blazing: 'Blazing 7s',
   push22: 'Push 22',
+  potOfGold: 'Pot of Gold',
 }
 
-type OpeningBetKey = Exclude<SideBetKey, 'push22'>
+type OpeningBetKey = Exclude<SideBetKey, 'push22' | 'potOfGold'>
 
 const EVALUATORS: Record<OpeningBetKey, (c: ThreeCards) => [string | null, number]> = {
   trilock: evaluateTrilock,
@@ -156,23 +160,39 @@ export function evaluatePush22(dealerTotal: number, bet: number): SideBetResult[
     : [sideBetResult('push22', bet, null, 0)]
 }
 
+export function evaluatePotOfGold(tokens: number, dealerBlackjack: boolean, bet: number): SideBetResult[] {
+  if (bet <= 0) return []
+  const payout = dealerBlackjack ? undefined : POT_OF_GOLD_PAYTABLE.find((row) => tokens >= row.minTokens)
+  return payout
+    ? [sideBetResult('potOfGold', bet, `${tokens} ${tokens === 1 ? 'token' : 'tokens'}`, payout.odds)]
+    : [sideBetResult('potOfGold', bet, null, 0)]
+}
+
 /**
- * Grade every funded side bet against the player's first two cards and the
+ * Grade funded opening side bets against the player's first two cards and the
  * dealer's upcard.
  */
 export function evaluateSideBets(
   playerCards: Card[],
   dealerUpcard: Card,
   sideBets: SideBets,
+  incompleteHand: 'loss' | 'refund' = 'loss',
 ): SideBetResult[] {
-  const three: ThreeCards = [playerCards[0], playerCards[1], dealerUpcard]
+  const three: ThreeCards | null = playerCards.length >= 2
+    ? [playerCards[0], playerCards[1], dealerUpcard]
+    : null
   const results: SideBetResult[] = []
 
   for (const key of Object.keys(EVALUATORS) as OpeningBetKey[]) {
     const bet = sideBets[key]
     if (bet <= 0) continue
-    const [combo, odds] = EVALUATORS[key](three)
-    results.push(sideBetResult(key, bet, combo, odds))
+    if (three) {
+      const [combo, odds] = EVALUATORS[key](three)
+      results.push(sideBetResult(key, bet, combo, odds))
+    } else {
+      const result = sideBetResult(key, bet, null, 0)
+      results.push(incompleteHand === 'refund' ? { ...result, net: 0 } : result)
+    }
   }
 
   return results

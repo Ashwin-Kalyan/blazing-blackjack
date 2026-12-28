@@ -45,6 +45,10 @@ export function Chip({ value, size = 56, selected, onClick, disabled }: ChipProp
   )
 }
 
+export function GoldToken() {
+  return <span className="gold-token" aria-hidden>$</span>
+}
+
 /** Compact stack visual representing a wagered amount. */
 export function ChipStack({ amount }: { amount: number }) {
   if (amount <= 0) return null
