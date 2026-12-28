@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Card,
+  GameMode,
   Phase,
   PlayerHand,
   Rules,
@@ -10,7 +11,8 @@ import type {
 } from '../types'
 import { Shoe } from '../game/deck'
 import { handValue, isBust, isNaturalBlackjack } from '../game/handValue'
-import { evaluateSideBets } from '../game/sideBets'
+import { EMPTY_SIDE_BETS, evaluatePush22, evaluateSideBets, sideBetTotal } from '../game/sideBets'
+import { blackjackOdds, blackjackPayout, madnessStrategy } from '../game/doubleDownMadness'
 import { isFreeDoubleEligible, isFreeSplitEligible } from '../game/freeBet'
 import { basicStrategy, type Advice } from '../game/strategy'
 import {
@@ -30,9 +32,8 @@ const REVEAL_GAP = 480
 export const LOAN_APR = 0.125 // 12.5%
 const COMPOUND_INTERVAL_MS = 5 * 60 * 1000 // one yearly compounding every 5 minutes
 
-const EMPTY_SIDE_BETS: SideBets = { trilock: 0, fortune: 0, blazing: 0 }
-
 export interface GameState {
+  mode: GameMode
   phase: Phase
   bankroll: number
   mainBet: number
@@ -59,8 +60,9 @@ export interface GameState {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
-function makeInitialState(): GameState {
+function makeInitialState(mode: GameMode = 'classic'): GameState {
   return {
+    mode,
     phase: 'betting',
     bankroll: STARTING_BANKROLL,
     mainBet: 0,
@@ -82,6 +84,29 @@ function makeInitialState(): GameState {
   }
 }
 
+function startBetting(s: GameState, mode = s.mode, penetration = s.penetration): GameState {
+  return {
+    ...makeInitialState(mode),
+    bankroll: s.bankroll,
+    sessionNet: s.sessionNet,
+    debt: s.debt,
+    interestCost: s.interestCost,
+    penetration,
+  }
+}
+
+function maxMadnessDouble(hand: PlayerHand, bankroll: number): number {
+  return Math.max(0, Math.floor(Math.min(hand.bet, bankroll) * 100 + 1e-8) / 100)
+}
+
+function insuranceLimit(state: GameState): number {
+  const halfBet = state.mainBet / 2
+  if (state.mode === 'doubleDownMadness') {
+    return Math.floor(Math.min(halfBet, state.bankroll) * 100 + 1e-8) / 100
+  }
+  return Math.min(Math.floor(halfBet), state.bankroll)
+}
+
 function dealerNatural(cards: Card[]): boolean {
   if (cards.length < 2) return false
   const faceUp = cards.map((c) => ({ ...c, faceDown: false }))
@@ -96,13 +121,29 @@ function dealerShouldHit(cards: Card[], rules: Rules): boolean {
   return false
 }
 
-export function useBlackjack(rules: Rules = DEFAULT_RULES) {
+export function useBlackjack(
+  settings: Pick<Rules, 'numDecks' | 'hitSoft17'> = DEFAULT_RULES,
+  madnessDecks = 6,
+) {
   const [state, setStateRaw] = useState<GameState>(makeInitialState)
+  const [actionPending, setActionPending] = useState(false)
   const stateRef = useRef<GameState>(state)
   const shoeRef = useRef<Shoe | undefined>(undefined)
   const handIdRef = useRef(0)
   const busyRef = useRef(false)
-  const lastBetsRef = useRef<{ main: number; side: SideBets } | null>(null)
+  const lastBetsRef = useRef<Partial<Record<GameMode, { main: number; side: SideBets }>>>({})
+
+  const madness = state.mode === 'doubleDownMadness'
+  const freeBet = state.mode === 'freeBet'
+  const rules: Rules = useMemo(() => ({
+    ...DEFAULT_RULES,
+    ...settings,
+    mode: state.mode,
+    numDecks: madness ? madnessDecks : settings.numDecks,
+    hitSoft17: madness || settings.hitSoft17,
+    maxSplitHands: madness ? 1 : DEFAULT_RULES.maxSplitHands,
+    doubleAfterSplit: !madness && DEFAULT_RULES.doubleAfterSplit,
+  }), [madness, madnessDecks, settings, state.mode])
 
   if (!shoeRef.current) shoeRef.current = new Shoe(rules.numDecks)
 
@@ -169,20 +210,36 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
 
   // ---- Settlement ---------------------------------------------------------
 
-  const settle = useCallback(async () => {
-    revealHole()
-    await sleep(REVEAL_GAP)
+  const finishRound = useCallback((hands: PlayerHand[], payouts: number, net: number, message: string) => {
+    update((s) => {
+      const push22Results = evaluatePush22(handValue(s.dealer.cards).total, s.sideBets.push22)
+      const roundNet = s.roundNet + net + push22Results.reduce((sum, result) => sum + result.net, 0)
+      const sideReturn = push22Results.reduce((sum, result) => sum + result.bet + result.net, 0)
+      return {
+        ...s,
+        hands,
+        sideResults: [...s.sideResults, ...push22Results],
+        bankroll: s.bankroll + payouts + sideReturn,
+        roundNet,
+        sessionNet: s.sessionNet + roundNet,
+        phase: 'roundOver',
+        showResult: true,
+        shuffling: false,
+        message,
+      }
+    })
+  }, [update])
 
+  const settle = useCallback(() => {
     const s = stateRef.current
-    const dealerFaceUp = s.dealer.cards.map((c) => ({ ...c, faceDown: false }))
-    const dealerTotal = handValue(dealerFaceUp).total
+    const dealerTotal = handValue(s.dealer.cards).total
     const dealerBust = dealerTotal > 21
-    // Free Bet: a dealer total of exactly 22 pushes against any non-busted hand.
-    const dealer22Push = rules.freeBetMode && dealerTotal === 22
+    const dealer22Push = (freeBet || madness) && dealerTotal === 22
 
     let payouts = 0
     let net = 0
     const hands = s.hands.map((h) => {
+      if (h.outcome === 'blackjack') return h // Already paid before dealer play.
       const playerTotal = handValue(h.cards).total
       // A winning hand returns the player's stake plus even money on the full
       // wager (player stake + casino free amount).
@@ -209,17 +266,12 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
       return { ...h, outcome: 'push' as const, net: 0, done: true }
     })
 
-    update((st) => ({
-      ...st,
-      hands,
-      bankroll: st.bankroll + payouts,
-      roundNet: st.roundNet + net,
-      sessionNet: st.sessionNet + st.roundNet + net,
-      phase: 'roundOver',
-      showResult: true,
-      message: net > 0 ? 'You win!' : net < 0 ? 'Dealer wins' : 'Push',
-    }))
-  }, [revealHole, rules.freeBetMode, update])
+    const blackjack = hands.find((h) => h.outcome === 'blackjack')
+    const message = blackjack
+      ? `Blackjack! Pays ${blackjackOdds(blackjackPayout(blackjack.cards, rules))}`
+      : net > 0 ? 'You win!' : net < 0 ? 'Dealer wins' : dealer22Push ? 'Dealer 22 pushes' : 'Push'
+    finishRound(hands, payouts, net, message)
+  }, [finishRound, freeBet, madness, rules])
 
   // ---- Dealer turn --------------------------------------------------------
 
@@ -228,15 +280,15 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     revealHole()
     await sleep(REVEAL_GAP)
 
-    const everyoneBusted = stateRef.current.hands.every((h) => isBust(h.cards))
-    if (!everyoneBusted) {
+    const { hands, sideBets } = stateRef.current
+    if (sideBets.push22 > 0 || hands.some((h) => !h.outcome && !isBust(h.cards))) {
       while (dealerShouldHit(stateRef.current.dealer.cards, rules)) {
         await sleep(DEALER_GAP)
         drawToDealer(false)
       }
       await sleep(DEALER_GAP)
     }
-    await settle()
+    settle()
   }, [drawToDealer, revealHole, rules, settle, update])
 
   // ---- Advancing through player hands -------------------------------------
@@ -246,7 +298,7 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     let idx = stateRef.current.hands.findIndex((h) => !h.done)
     while (idx !== -1) {
       // A freshly created split hand has a single card; deal its second card.
-      if (stateRef.current.hands[idx].cards.length === 1) {
+      if (stateRef.current.hands[idx].fromSplit && stateRef.current.hands[idx].cards.length === 1) {
         update((s) => ({ ...s, activeHandIndex: idx }))
         await sleep(DEAL_GAP)
         drawToPlayer(idx)
@@ -277,6 +329,30 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
 
   // ---- Opening resolution (peek, naturals) --------------------------------
 
+  const payBlackjack = useCallback(async (hand: PlayerHand) => {
+    const payout = blackjackPayout(hand.cards, rules)
+    const win = hand.bet * payout
+    const message = `Blackjack! Pays ${blackjackOdds(payout)}`
+    const hands: PlayerHand[] = [{ ...hand, outcome: 'blackjack', net: win, done: true }]
+
+    update((s) => ({
+      ...s,
+      hands,
+      bankroll: s.bankroll + hand.bet + win,
+      roundNet: s.roundNet + win,
+      phase: 'settle',
+      message,
+    }))
+    if (stateRef.current.sideBets.push22 > 0) {
+      await dealerTurn()
+      return
+    }
+
+    revealHole()
+    await sleep(REVEAL_GAP)
+    finishRound(hands, 0, 0, message)
+  }, [dealerTurn, finishRound, revealHole, rules, update])
+
   const finishOpening = useCallback(async () => {
     const s = stateRef.current
     const dealerUp = s.dealer.cards[0]
@@ -301,16 +377,7 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
         payouts += cur.insuranceBet * 3
         net += cur.insuranceBet * 2
       }
-      update((st) => ({
-        ...st,
-        hands,
-        bankroll: st.bankroll + payouts,
-        roundNet: st.roundNet + net,
-        sessionNet: st.sessionNet + st.roundNet + net,
-        phase: 'roundOver',
-        showResult: true,
-        message: 'Dealer has Blackjack',
-      }))
+      finishRound(hands, payouts, net, 'Dealer has Blackjack')
       return
     }
 
@@ -325,27 +392,12 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
       stateRef.current.hands.length === 1 &&
       isNaturalBlackjack(onlyHand.cards, onlyHand.fromSplit)
     ) {
-      // Show the dealer's hand so the resolved round is unambiguous.
-      revealHole()
-      await sleep(REVEAL_GAP)
-      const win = onlyHand.bet * rules.blackjackPays
-      update((st) => ({
-        ...st,
-        hands: st.hands.map((h, i) =>
-          i === 0 ? { ...h, outcome: 'blackjack' as const, net: win, done: true } : h,
-        ),
-        bankroll: st.bankroll + onlyHand.bet + win,
-        roundNet: st.roundNet + win,
-        sessionNet: st.sessionNet + st.roundNet + win,
-        phase: 'roundOver',
-        showResult: true,
-        message: 'Blackjack! Pays 3:2',
-      }))
+      await payBlackjack(onlyHand)
       return
     }
 
     await advanceHand()
-  }, [advanceHand, revealHole, rules.blackjackPays, update])
+  }, [advanceHand, finishRound, payBlackjack, revealHole, update])
 
   // ---- Insurance ----------------------------------------------------------
 
@@ -353,7 +405,7 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     async (amount?: number) => {
       const s = stateRef.current
       if (s.phase !== 'insurance') return
-      const max = Math.min(Math.floor(s.mainBet / 2), s.bankroll)
+      const max = insuranceLimit(s)
       const bet = Math.max(0, Math.min(amount ?? max, max))
       update((st) => ({
         ...st,
@@ -382,8 +434,7 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     const s = stateRef.current
     if (s.phase !== 'betting') return
 
-    const sideTotal = s.sideBets.trilock + s.sideBets.fortune + s.sideBets.blazing
-    const stake = s.mainBet + sideTotal
+    const stake = s.mainBet + sideBetTotal(s.sideBets)
     if (s.mainBet < TABLE_MIN) {
       update((st) => ({ ...st, message: `Minimum main bet is $${TABLE_MIN}` }))
       return
@@ -393,7 +444,7 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
       return
     }
 
-    lastBetsRef.current = { main: s.mainBet, side: { ...s.sideBets } }
+    lastBetsRef.current[s.mode] = { main: s.mainBet, side: { ...s.sideBets } }
 
     // Rebuild the shoe if the deck count changed, or reshuffle behind the cut card.
     let shuffling = false
@@ -424,76 +475,53 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
 
     if (shuffling) await sleep(500)
     await sleep(DEAL_GAP)
-    drawToPlayer(0)
+    if (madness) drawToDealer()
+    else drawToPlayer(0)
     await sleep(DEAL_GAP)
-    drawToDealer(false)
-    await sleep(DEAL_GAP)
-    drawToPlayer(0)
+    if (madness) {
+      drawToPlayer(0)
+    } else {
+      drawToDealer()
+      await sleep(DEAL_GAP)
+      drawToPlayer(0)
+    }
     await sleep(DEAL_GAP)
     drawToDealer(true)
     await sleep(DEAL_GAP)
 
-    // Grade side bets on the player's two cards + dealer upcard.
-    const cur = stateRef.current
-    const sideResults = evaluateSideBets(
-      cur.hands[0].cards,
-      cur.dealer.cards[0],
-      cur.sideBets,
-    )
-    const sideReturn = sideResults.reduce(
-      (acc, r) => acc + (r.won ? r.bet * (r.odds + 1) : 0),
-      0,
-    )
-    const sideNet = sideResults.reduce((acc, r) => acc + r.net, 0)
-    update((st) => ({
-      ...st,
-      sideResults,
-      bankroll: st.bankroll + sideReturn,
-      roundNet: st.roundNet + sideNet,
-    }))
-    if (sideResults.length > 0) await sleep(REVEAL_GAP)
-
-    // Insurance offer when the dealer shows an Ace.
-    if (stateRef.current.dealer.cards[0].rank === 'A') {
-      const max = Math.min(
-        Math.floor(stateRef.current.mainBet / 2),
-        stateRef.current.bankroll,
-      )
-      if (max > 0) {
+    // Blazing side bets use the opening deal. Push 22 uses the dealer's final hand.
+    if (!madness) {
+      const cur = stateRef.current
+      const sideResults = evaluateSideBets(cur.hands[0].cards, cur.dealer.cards[0], cur.sideBets)
+      if (sideResults.length > 0) {
         update((st) => ({
           ...st,
-          phase: 'insurance',
-          insuranceOffered: true,
-          message: 'Insurance? Dealer shows an Ace',
+          sideResults,
+          bankroll: st.bankroll + sideResults.reduce((sum, result) => sum + result.bet + result.net, 0),
+          roundNet: st.roundNet + sideResults.reduce((sum, result) => sum + result.net, 0),
         }))
-        return // wait for the player's insurance decision
+        await sleep(REVEAL_GAP)
       }
     }
 
+    // Insurance offer when the dealer shows an Ace.
+    const opening = stateRef.current
+    if (opening.dealer.cards[0].rank === 'A' && insuranceLimit(opening) > 0) {
+      update((st) => ({
+        ...st,
+        phase: 'insurance',
+        insuranceOffered: true,
+        message: 'Insurance? Dealer shows an Ace',
+      }))
+      return // wait for the player's insurance decision
+    }
+
     await finishOpening()
-  }, [commit, drawToDealer, drawToPlayer, finishOpening, newHand, rules.numDecks, update])
+  }, [commit, drawToDealer, drawToPlayer, finishOpening, madness, newHand, rules.numDecks, update])
 
   // ---- Player actions -----------------------------------------------------
 
-  const hit = useCallback(async () => {
-    if (stateRef.current.phase !== 'playerTurn') return
-    const idx = stateRef.current.activeHandIndex
-    drawToPlayer(idx)
-    await sleep(DEAL_GAP)
-    const hand = stateRef.current.hands[idx]
-    const total = handValue(hand.cards).total
-    if (total >= 21) {
-      update((s) => ({
-        ...s,
-        hands: s.hands.map((h, i) => (i === idx ? { ...h, done: true } : h)),
-      }))
-      await advanceHand()
-    }
-  }, [advanceHand, drawToPlayer, update])
-
-  const stand = useCallback(async () => {
-    if (stateRef.current.phase !== 'playerTurn') return
-    const idx = stateRef.current.activeHandIndex
+  const endHand = useCallback(async (idx: number) => {
     update((s) => ({
       ...s,
       hands: s.hands.map((h, i) => (i === idx ? { ...h, done: true } : h)),
@@ -501,16 +529,47 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     await advanceHand()
   }, [advanceHand, update])
 
-  const double = useCallback(async () => {
+  const playCard = useCallback(async (idx: number, endAfterDraw = false) => {
+    drawToPlayer(idx)
+    await sleep(DEAL_GAP)
+    const hand = stateRef.current.hands[idx]
+    const { total, blackjack } = handValue(hand.cards)
+
+    if (madness && blackjack) {
+      await payBlackjack(hand)
+      return
+    }
+
+    const aceStart = madness && hand.cards[0].rank === 'A'
+    if (endAfterDraw || aceStart || total > 21 || (!madness && total === 21)) {
+      await endHand(idx)
+    }
+  }, [drawToPlayer, endHand, madness, payBlackjack])
+
+  const hit = useCallback(async () => {
+    if (stateRef.current.phase !== 'playerTurn') return
+    await playCard(stateRef.current.activeHandIndex)
+  }, [playCard])
+
+  const stand = useCallback(async () => {
+    if (stateRef.current.phase !== 'playerTurn') return
+    await endHand(stateRef.current.activeHandIndex)
+  }, [endHand])
+
+  const double = useCallback(async (amount?: number) => {
     if (stateRef.current.phase !== 'playerTurn') return
     const s = stateRef.current
     const idx = s.activeHandIndex
     const hand = s.hands[idx]
-    if (hand.cards.length !== 2 || hand.splitAces) return
+    if (hand.done || (!madness && (hand.cards.length !== 2 || hand.splitAces))) return
     if (hand.fromSplit && !rules.doubleAfterSplit) return
 
-    const wager = hand.bet > 0 ? hand.bet : hand.freeAmount
-    const free = rules.freeBetMode && isFreeDoubleEligible(hand.cards)
+    const maxWager = madness ? maxMadnessDouble(hand, s.bankroll) : hand.bet || hand.freeAmount
+    const wager = madness && amount !== undefined
+      ? Math.min(Math.round(amount * 100) / 100, maxWager)
+      : maxWager
+    if (!Number.isFinite(wager) || wager <= 0) return
+    const free = freeBet && isFreeDoubleEligible(hand.cards)
 
     update((st) => ({
       ...st,
@@ -524,22 +583,16 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
           : h,
       ),
     }))
-    drawToPlayer(idx)
-    await sleep(DEAL_GAP)
-    update((st) => ({
-      ...st,
-      hands: st.hands.map((h, i) => (i === idx ? { ...h, done: true } : h)),
-    }))
-    await advanceHand()
-  }, [advanceHand, drawToPlayer, rules.doubleAfterSplit, rules.freeBetMode, update])
+    await playCard(idx, !madness)
+  }, [freeBet, madness, playCard, rules.doubleAfterSplit, update])
 
   const split = useCallback(async () => {
-    if (stateRef.current.phase !== 'playerTurn') return
+    if (stateRef.current.phase !== 'playerTurn' || madness) return
     const s = stateRef.current
     const idx = s.activeHandIndex
     const hand = s.hands[idx]
     const wager = hand.bet > 0 ? hand.bet : hand.freeAmount
-    const freeSplit = rules.freeBetMode && isFreeSplitEligible(hand.cards[0].rank)
+    const freeSplit = freeBet && isFreeSplitEligible(hand.cards[0].rank)
     if (
       hand.cards.length !== 2 ||
       hand.cards[0].rank !== hand.cards[1].rank ||
@@ -595,7 +648,8 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     advanceHand,
     drawToPlayer,
     newHand,
-    rules.freeBetMode,
+    freeBet,
+    madness,
     rules.maxSplitHands,
     update,
   ])
@@ -606,7 +660,7 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     (amount: number) => {
       update((s) => {
         if (s.phase !== 'betting') return s
-        const committed = s.mainBet + s.sideBets.trilock + s.sideBets.fortune + s.sideBets.blazing
+        const committed = s.mainBet + sideBetTotal(s.sideBets)
         // No table maximum — the only cap is your available bankroll.
         const room = Math.min(amount, s.bankroll - committed)
         if (room <= 0) return s
@@ -619,8 +673,8 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
   const addToSide = useCallback(
     (key: SideBetKey, amount: number) => {
       update((s) => {
-        if (s.phase !== 'betting') return s
-        const committed = s.mainBet + s.sideBets.trilock + s.sideBets.fortune + s.sideBets.blazing
+        if (s.phase !== 'betting' || (key === 'push22') !== madness) return s
+        const committed = s.mainBet + sideBetTotal(s.sideBets)
         const room = Math.min(amount, s.bankroll - committed)
         if (room <= 0) return s
         return {
@@ -630,13 +684,13 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
         }
       })
     },
-    [update],
+    [madness, update],
   )
 
   const allIn = useCallback(() => {
     update((s) => {
       if (s.phase !== 'betting') return s
-      const committed = s.mainBet + s.sideBets.trilock + s.sideBets.fortune + s.sideBets.blazing
+      const committed = s.mainBet + sideBetTotal(s.sideBets)
       const room = s.bankroll - committed
       if (room <= 0) return s
       return { ...s, mainBet: s.mainBet + room, showResult: false }
@@ -653,30 +707,24 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
 
   const repeatBet = useCallback(() => {
     update((s) => {
-      if (s.phase !== 'betting' || !lastBetsRef.current) return s
-      const { main, side } = lastBetsRef.current
-      const stake = main + side.trilock + side.fortune + side.blazing
-      if (stake > s.bankroll) return s
+      const lastBets = lastBetsRef.current[s.mode]
+      if (s.phase !== 'betting' || !lastBets) return s
+      const { main, side } = lastBets
+      if (main + sideBetTotal(side) > s.bankroll) return s
       return { ...s, mainBet: main, sideBets: { ...side }, showResult: false }
     })
   }, [update])
 
   const nextRound = useCallback(() => {
-    update((s) => {
-      if (s.phase !== 'roundOver') return s
-      return {
-        ...makeInitialState(),
-        bankroll: s.bankroll,
-        sessionNet: s.sessionNet,
-        debt: s.debt,
-        interestCost: s.interestCost,
-        penetration: s.penetration,
-        mainBet: 0,
-        sideBets: { ...EMPTY_SIDE_BETS },
-        message: 'Place your bets',
-      }
-    })
+    update((s) => s.phase === 'roundOver' ? startBetting(s) : s)
   }, [update])
+
+  const selectMode = useCallback((mode: GameMode) => {
+    const s = stateRef.current
+    if (busyRef.current || mode === s.mode || (s.phase !== 'betting' && s.phase !== 'roundOver')) return
+    shoeRef.current = new Shoe(mode === 'doubleDownMadness' ? madnessDecks : settings.numDecks)
+    commit(startBetting(s, mode, 0))
+  }, [commit, madnessDecks, settings.numDecks])
 
   const dismissResult = useCallback(() => {
     update((s) => ({ ...s, showResult: false }))
@@ -684,10 +732,10 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
 
   // Wipe everything — balances, debt, session net — and deal from a fresh shoe.
   const resetGame = useCallback(() => {
-    busyRef.current = false
-    lastBetsRef.current = null
+    if (busyRef.current) return
+    lastBetsRef.current = {}
     shoeRef.current = new Shoe(rules.numDecks)
-    commit(makeInitialState())
+    commit(makeInitialState(stateRef.current.mode))
   }, [commit, rules.numDecks])
 
   const addFunds = useCallback(
@@ -756,10 +804,12 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
       async (...a: A) => {
         if (busyRef.current) return
         busyRef.current = true
+        setActionPending(true)
         try {
           await fn(...a)
         } finally {
           busyRef.current = false
+          setActionPending(false)
         }
       }
     return {
@@ -777,39 +827,42 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
 
   const activeHand = state.hands[state.activeHandIndex]
   const dealerUp = state.dealer.cards[0]
+  const canAct = state.phase === 'playerTurn' && activeHand && !activeHand.done
+  const maxDoubleAmount = canAct && madness ? maxMadnessDouble(activeHand, state.bankroll) : 0
 
   const doubleIsFree = useMemo(() => {
-    if (state.phase !== 'playerTurn' || !activeHand) return false
+    if (!canAct) return false
     return (
-      rules.freeBetMode &&
+      freeBet &&
       activeHand.cards.length === 2 &&
       !activeHand.splitAces &&
       (!activeHand.fromSplit || rules.doubleAfterSplit) &&
       isFreeDoubleEligible(activeHand.cards)
     )
-  }, [activeHand, rules.doubleAfterSplit, rules.freeBetMode, state.phase])
+  }, [activeHand, canAct, freeBet, rules.doubleAfterSplit])
 
   const canDouble = useMemo(() => {
-    if (state.phase !== 'playerTurn' || !activeHand) return false
+    if (!canAct) return false
+    if (madness) return maxDoubleAmount > 0
     if (activeHand.cards.length !== 2 || activeHand.splitAces) return false
     if (activeHand.fromSplit && !rules.doubleAfterSplit) return false
     // No-limit sandbox: doubling is always allowed (bankroll may go negative).
     return true
-  }, [activeHand, rules.doubleAfterSplit, state.phase])
+  }, [activeHand, canAct, madness, maxDoubleAmount, rules.doubleAfterSplit])
 
   const splitIsFree = useMemo(() => {
-    if (state.phase !== 'playerTurn' || !activeHand) return false
+    if (!canAct) return false
     return (
-      rules.freeBetMode &&
+      freeBet &&
       activeHand.cards.length === 2 &&
       activeHand.cards[0].rank === activeHand.cards[1].rank &&
       state.hands.length < rules.maxSplitHands &&
       isFreeSplitEligible(activeHand.cards[0].rank)
     )
-  }, [activeHand, rules.freeBetMode, rules.maxSplitHands, state.hands.length, state.phase])
+  }, [activeHand, canAct, freeBet, rules.maxSplitHands, state.hands.length])
 
   const canSplit = useMemo(() => {
-    if (state.phase !== 'playerTurn' || !activeHand) return false
+    if (!canAct || madness) return false
     if (
       activeHand.cards.length !== 2 ||
       activeHand.cards[0].rank !== activeHand.cards[1].rank ||
@@ -819,16 +872,17 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     }
     // No-limit sandbox: splitting a pair is always allowed (bankroll may go negative).
     return true
-  }, [activeHand, rules.maxSplitHands, state.hands.length, state.phase])
+  }, [activeHand, canAct, madness, rules.maxSplitHands, state.hands.length])
 
   const advice = useMemo<Advice | null>(() => {
-    if (state.phase !== 'playerTurn' || !activeHand || !dealerUp) return null
+    if (!canAct || !dealerUp || isBust(activeHand.cards)) return null
+    if (madness) return madnessStrategy(activeHand.cards, dealerUp, canDouble)
     return basicStrategy(activeHand.cards, dealerUp, {
       canDouble,
       canSplit,
       hitSoft17: rules.hitSoft17,
     })
-  }, [activeHand, canDouble, canSplit, dealerUp, rules.hitSoft17, state.phase])
+  }, [activeHand, canAct, canDouble, canSplit, dealerUp, madness, rules.hitSoft17])
 
   return {
     state,
@@ -836,6 +890,7 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     // lifecycle
     deal: locked.deal,
     nextRound,
+    selectMode,
     dismissResult,
     resetGame,
     // player actions
@@ -861,6 +916,10 @@ export function useBlackjack(rules: Rules = DEFAULT_RULES) {
     doubleIsFree,
     splitIsFree,
     advice,
+    actionPending,
+    maxDoubleAmount,
+    maxInsuranceAmount: insuranceLimit(state),
+    penetration: shoeRef.current.decks === rules.numDecks ? state.penetration : 0,
   }
 }
 

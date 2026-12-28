@@ -53,9 +53,10 @@ interface PlayerHandViewProps {
   hand: PlayerHand
   active: boolean
   showResult: boolean
+  showDoubleMarker: boolean
 }
 
-export function PlayerHandView({ hand, active, showResult }: PlayerHandViewProps) {
+export function PlayerHandView({ hand, active, showResult, showDoubleMarker }: PlayerHandViewProps) {
   const { total, soft, blackjack } = handValue(hand.cards)
   return (
     <div
@@ -72,9 +73,9 @@ export function PlayerHandView({ hand, active, showResult }: PlayerHandViewProps
       <div className="hand-footer">
         <ValueBadge total={total} soft={soft} blackjack={blackjack && !hand.fromSplit} />
         <span className="hand-bet">
-          ${hand.bet}
+          ${hand.bet.toLocaleString()}
           {hand.freeAmount > 0 && <em className="free-chip"> +${hand.freeAmount} FREE</em>}
-          {hand.doubled && hand.freeAmount === 0 && <em> ×2</em>}
+          {showDoubleMarker && hand.doubled && hand.freeAmount === 0 && <em> ×2</em>}
         </span>
       </div>
 

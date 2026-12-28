@@ -1,4 +1,5 @@
 import type { BlackjackApi } from '../hooks/useBlackjack'
+import type { Rules } from '../types'
 import { DealerHand, PlayerHandView } from './Hand'
 import { BetSpots } from './BetSpots'
 import { ResultOverlay } from './ResultOverlay'
@@ -11,7 +12,12 @@ interface TableProps {
 }
 
 /** The screen-printed felt graphics — the curved rules arc you see on a real table. */
-function FeltPrint({ hitSoft17, freeBet }: { hitSoft17: boolean; freeBet: boolean }) {
+function FeltPrint({ rules }: { rules: Rules }) {
+  const madness = rules.mode === 'doubleDownMadness'
+  const freeBet = rules.mode === 'freeBet'
+  const heading = madness
+    ? 'DOUBLE DOWN MADNESS'
+    : freeBet ? 'FREE DOUBLE BLAZING BLACKJACK' : 'BLACKJACK PAYS 3 TO 2'
   return (
     <svg
       className="felt-print"
@@ -22,15 +28,17 @@ function FeltPrint({ hitSoft17, freeBet }: { hitSoft17: boolean; freeBet: boolea
       <defs>
         <path id="bjArc" d="M 150 330 A 400 330 0 0 1 850 330" fill="none" />
       </defs>
-      <text className={`fp-main ${freeBet ? 'long' : ''}`}>
+      <text className={`fp-main ${freeBet || madness ? 'long' : ''}`}>
         <textPath href="#bjArc" startOffset="50%" textAnchor="middle">
-          {freeBet ? 'FREE DOUBLE BLAZING BLACKJACK' : 'BLACKJACK PAYS 3 TO 2'}
+          {heading}
         </textPath>
       </text>
       <text className="fp-sub" x="500" y="378" textAnchor="middle">
-        {freeBet
+        {madness
+          ? 'DEALER HITS SOFT 17  ·  DEALER 22 PUSHES'
+          : freeBet
           ? 'DEALER 22 PUSHES  ·  BJ PAYS 3:2'
-          : `DEALER MUST ${hitSoft17 ? 'HIT SOFT 17' : 'STAND ON ALL 17'}`}
+          : `DEALER MUST ${rules.hitSoft17 ? 'HIT SOFT 17' : 'STAND ON ALL 17'}`}
       </text>
       <text className="fp-sub small" x="500" y="408" textAnchor="middle">
         INSURANCE PAYS 2 TO 1
@@ -53,14 +61,15 @@ function DealerFloat() {
 
 export function Table({ api, selectedChip }: TableProps) {
   const { state, rules } = api
+  const madness = rules.mode === 'doubleDownMadness'
   const revealed = state.phase === 'dealerTurn' || state.phase === 'roundOver'
   const showCards = state.dealer.cards.length > 0 || state.hands.length > 0
 
   return (
-    <div className="table">
+    <div className={`table ${madness ? 'table-madness' : ''}`}>
       <div className="felt">
         <div className="felt-spotlight" />
-        <FeltPrint hitSoft17={rules.hitSoft17} freeBet={rules.freeBetMode} />
+        <FeltPrint rules={rules} />
         <DealerFloat />
 
         <div className="table-dealer">
@@ -85,7 +94,8 @@ export function Table({ api, selectedChip }: TableProps) {
                   key={hand.id}
                   hand={hand}
                   active={state.phase === 'playerTurn' && i === state.activeHandIndex}
-                  showResult={state.phase === 'roundOver'}
+                  showResult={state.phase === 'roundOver' || (madness && hand.outcome === 'blackjack')}
+                  showDoubleMarker={!madness}
                 />
               ))}
             </div>
@@ -95,7 +105,7 @@ export function Table({ api, selectedChip }: TableProps) {
         </div>
 
         {state.phase === 'insurance' && <InsurancePrompt api={api} />}
-        <ResultOverlay state={state} />
+        <ResultOverlay state={state} rules={rules} />
       </div>
     </div>
   )

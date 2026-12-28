@@ -42,13 +42,9 @@ export interface PlayerHand {
   net?: number
 }
 
-export type SideBetKey = 'trilock' | 'fortune' | 'blazing'
+export type SideBetKey = 'trilock' | 'fortune' | 'blazing' | 'push22'
 
-export interface SideBets {
-  trilock: number
-  fortune: number
-  blazing: number
-}
+export type SideBets = Record<SideBetKey, number>
 
 export interface SideBetResult {
   key: SideBetKey
@@ -72,17 +68,14 @@ export type Phase =
   | 'settle'
   | 'roundOver'
 
+export type GameMode = 'classic' | 'freeBet' | 'doubleDownMadness'
+
 export interface Rules {
+  mode: GameMode
   numDecks: number
   /** Dealer hits soft 17 when true, otherwise stands on all 17s. */
   hitSoft17: boolean
   blackjackPays: number // 1.5 for 3:2, 1.2 for 6:5
   maxSplitHands: number
   doubleAfterSplit: boolean
-  /**
-   * Free Bet (Free Double) Blackjack: the casino pays for doubles on hard
-   * 9/10/11 and splits on non-ten pairs, but a dealer total of 22 pushes
-   * against any non-busted player hand.
-   */
-  freeBetMode: boolean
 }

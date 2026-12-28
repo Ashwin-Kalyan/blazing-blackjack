@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useBlackjack, LOAN_APR } from './hooks/useBlackjack'
 import { DEFAULT_RULES } from './game/payouts'
-import type { Rules } from './types'
+import { sideBetTotal } from './game/sideBets'
+import { GameMenu } from './components/GameMenu'
 import { Table } from './components/Table'
 import { Controls } from './components/Controls'
 import { Paytable } from './components/Paytable'
@@ -65,8 +66,12 @@ function BrandMark({ freeBet }: { freeBet: boolean }) {
 }
 
 export default function App() {
-  const [rules, setRules] = useState<Rules>(DEFAULT_RULES)
-  const api = useBlackjack(rules)
+  const [settings, setSettings] = useState({
+    numDecks: DEFAULT_RULES.numDecks,
+    hitSoft17: DEFAULT_RULES.hitSoft17,
+  })
+  const [madnessDecks, setMadnessDecks] = useState(6)
+  const api = useBlackjack(settings, madnessDecks)
   const [selectedChip, setSelectedChip] = useState(25)
   const [coachOn, setCoachOn] = useState(true)
   const [paytableOpen, setPaytableOpen] = useState(false)
@@ -83,26 +88,25 @@ export default function App() {
     setCheatOpen(true)
   }
 
-  const { state } = api
-  const penetrationPct = Math.round(state.penetration * 100)
-  const cardsLeft = Math.max(0, Math.round(rules.numDecks * 52 * (1 - state.penetration)))
+  const { state, rules, actionPending, penetration } = api
+  const madness = rules.mode === 'doubleDownMadness'
+  const freeBet = rules.mode === 'freeBet'
+  const penetrationPct = Math.round(penetration * 100)
+  const cardsLeft = Math.max(0, Math.round(rules.numDecks * 52 * (1 - penetration)))
 
   // Table rules can only change between rounds.
-  const canEditRules = state.phase === 'betting' || state.phase === 'roundOver'
+  const canEditRules = !actionPending && (state.phase === 'betting' || state.phase === 'roundOver')
   const toggleSoft17 = () =>
-    canEditRules && setRules((r) => ({ ...r, hitSoft17: !r.hitSoft17 }))
-  const toggleDecks = () =>
-    canEditRules && setRules((r) => ({ ...r, numDecks: r.numDecks === 6 ? 4 : 6 }))
-  const toggleMode = () =>
-    canEditRules && setRules((r) => ({ ...r, freeBetMode: !r.freeBetMode }))
+    canEditRules && !madness && setSettings((r) => ({ ...r, hitSoft17: !r.hitSoft17 }))
+  const toggleDecks = () => {
+    if (!canEditRules) return
+    if (madness) setMadnessDecks((decks) => decks === 6 ? 8 : 6)
+    else setSettings((r) => ({ ...r, numDecks: r.numDecks === 6 ? 4 : 6 }))
+  }
 
   // During betting, chips placed on the felt are committed but not yet deducted
   // from bankroll (that happens at deal) — show what's actually left to wager.
-  const committed =
-    state.mainBet +
-    state.sideBets.trilock +
-    state.sideBets.fortune +
-    state.sideBets.blazing
+  const committed = state.mainBet + sideBetTotal(state.sideBets)
   const availableChips =
     state.phase === 'betting' ? state.bankroll - committed : state.bankroll
 
@@ -127,19 +131,22 @@ export default function App() {
       <div className="grain" aria-hidden />
 
       <header className="topbar">
-        <div className="brand">
-          <BrandMark freeBet={rules.freeBetMode} />
-          <div className="brand-text">
-            <h1>
-              {rules.freeBetMode && <span className="brand-prefix">Free Double</span>}
-              <span className="brand-blaze">Blazing</span>
-              <span className="brand-bj">Blackjack</span>
-            </h1>
-            <span className="brand-tag">
-              {rules.freeBetMode
-                ? 'Free doubles & splits · Dealer 22 pushes'
-                : 'TriLux · Fortune · Blazing 7s'}
-            </span>
+        <div className="topbar-leading">
+          <GameMenu mode={rules.mode} canSwitch={canEditRules} onSelect={api.selectMode} />
+          <div className={`brand ${madness ? 'brand-madness' : ''}`}>
+            <BrandMark freeBet={freeBet || madness} />
+            <div className="brand-text">
+              <h1>
+                {freeBet && <span className="brand-prefix">Free Double</span>}
+                <span className="brand-blaze">{madness ? 'Double Down Madness' : 'Blazing'}</span>
+                <span className="brand-bj">Blackjack</span>
+              </h1>
+              <span className="brand-tag">
+                {madness
+                  ? 'Repeat doubles · Push 22'
+                  : freeBet ? 'Free doubles & splits · Dealer 22 pushes' : 'TriLux · Fortune · Blazing 7s'}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -161,15 +168,6 @@ export default function App() {
 
           <div className="rule-pills">
             <button
-              className={`opt-pill ${rules.freeBetMode ? 'opt-hot' : ''}`}
-              onClick={toggleMode}
-              disabled={!canEditRules}
-              title="Switch between Classic and Free Bet (Free Double) Blackjack"
-            >
-              <span className="opt-cap">Mode</span>
-              <span className="opt-val">{rules.freeBetMode ? 'Free Bet' : 'Classic'}</span>
-            </button>
-            <button
               className="opt-pill"
               onClick={toggleDecks}
               disabled={!canEditRules}
@@ -178,17 +176,22 @@ export default function App() {
               <span className="opt-cap">Decks</span>
               <span className="opt-val">{rules.numDecks}</span>
             </button>
-            <button
-              className="opt-pill"
-              onClick={toggleSoft17}
-              disabled={!canEditRules}
-              title="Click to switch the dealer's soft-17 rule"
-            >
-              <span className="opt-cap">Dealer</span>
-              <span className="opt-val">
-                {rules.hitSoft17 ? 'Hits soft 17' : 'Stands soft 17'}
-              </span>
-            </button>
+            {madness ? (
+              <div className="opt-pill fixed-rule">
+                <span className="opt-cap">Dealer</span>
+                <span className="opt-val">Hits soft 17</span>
+              </div>
+            ) : (
+              <button
+                className="opt-pill"
+                onClick={toggleSoft17}
+                disabled={!canEditRules}
+                title="Click to switch the dealer's soft-17 rule"
+              >
+                <span className="opt-cap">Dealer</span>
+                <span className="opt-val">{rules.hitSoft17 ? 'Hits soft 17' : 'Stands soft 17'}</span>
+              </button>
+            )}
           </div>
 
           <button
@@ -213,6 +216,7 @@ export default function App() {
               <span className="reset-q">Wipe all?</span>
               <button
                 className="pill-toggle danger"
+                disabled={actionPending}
                 onClick={() => {
                   api.resetGame()
                   setConfirmReset(false)
@@ -227,6 +231,7 @@ export default function App() {
           ) : (
             <button
               className="pill-toggle"
+              disabled={actionPending}
               onClick={() => setConfirmReset(true)}
               title="Wipe balance, debt and net — restart from scratch"
             >
@@ -285,7 +290,6 @@ export default function App() {
         open={cheatOpen}
         onClose={() => setCheatOpen(false)}
         api={api}
-        rules={rules}
       />
       <LoanModal
         open={loanOpen}

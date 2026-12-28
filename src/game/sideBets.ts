@@ -1,5 +1,12 @@
-import type { Card, Rank, SideBetResult, SideBets } from '../types'
+import type { Card, Rank, SideBetKey, SideBetResult, SideBets } from '../types'
 import { isRed } from './deck'
+import { PUSH_22_ODDS } from './payouts'
+
+export const EMPTY_SIDE_BETS: SideBets = { trilock: 0, fortune: 0, blazing: 0, push22: 0 }
+
+export function sideBetTotal(bets: SideBets): number {
+  return bets.trilock + bets.fortune + bets.blazing + bets.push22
+}
 
 /**
  * Every side bet in Blazing Blackjack is evaluated on three cards:
@@ -122,16 +129,31 @@ export function evaluateBlazing(cards: ThreeCards): [string | null, number] {
 // Orchestration
 // ---------------------------------------------------------------------------
 
-const LABELS: Record<keyof SideBets, string> = {
+const LABELS: Record<SideBetKey, string> = {
   trilock: 'TriLux',
   fortune: 'Fortune',
   blazing: 'Blazing 7s',
+  push22: 'Push 22',
 }
 
-const EVALUATORS: Record<keyof SideBets, (c: ThreeCards) => [string | null, number]> = {
+type OpeningBetKey = Exclude<SideBetKey, 'push22'>
+
+const EVALUATORS: Record<OpeningBetKey, (c: ThreeCards) => [string | null, number]> = {
   trilock: evaluateTrilock,
   fortune: evaluateFortune,
   blazing: evaluateBlazing,
+}
+
+function sideBetResult(key: SideBetKey, bet: number, combo: string | null, odds: number): SideBetResult {
+  const won = combo !== null
+  return { key, label: LABELS[key], combo, odds, bet, net: won ? bet * odds : -bet, won }
+}
+
+export function evaluatePush22(dealerTotal: number, bet: number): SideBetResult[] {
+  if (bet <= 0) return []
+  return dealerTotal === 22
+    ? [sideBetResult('push22', bet, 'Dealer 22', PUSH_22_ODDS)]
+    : [sideBetResult('push22', bet, null, 0)]
 }
 
 /**
@@ -146,21 +168,12 @@ export function evaluateSideBets(
   const three: ThreeCards = [playerCards[0], playerCards[1], dealerUpcard]
   const results: SideBetResult[] = []
 
-  ;(Object.keys(EVALUATORS) as Array<keyof SideBets>).forEach((key) => {
+  for (const key of Object.keys(EVALUATORS) as OpeningBetKey[]) {
     const bet = sideBets[key]
-    if (bet <= 0) return
+    if (bet <= 0) continue
     const [combo, odds] = EVALUATORS[key](three)
-    const won = combo !== null
-    results.push({
-      key,
-      label: LABELS[key],
-      combo,
-      odds,
-      bet,
-      net: won ? bet * odds : -bet,
-      won,
-    })
-  })
+    results.push(sideBetResult(key, bet, combo, odds))
+  }
 
   return results
 }

@@ -1,8 +1,11 @@
 import type { GameState } from '../hooks/useBlackjack'
+import type { Rules } from '../types'
+import { blackjackOdds, blackjackPayout } from '../game/doubleDownMadness'
 import './ResultOverlay.css'
 
 interface ResultOverlayProps {
   state: GameState
+  rules: Rules
 }
 
 function money(n: number): string {
@@ -10,16 +13,16 @@ function money(n: number): string {
   return `${sign}$${Math.abs(n).toLocaleString()}`
 }
 
-export function ResultOverlay({ state }: ResultOverlayProps) {
+export function ResultOverlay({ state, rules }: ResultOverlayProps) {
   if (!state.showResult) return null
 
   // The headline reflects the BLACKJACK HAND result only — side bets are graded
   // independently and shown as separate line items, so a winning hand never
   // reads as a loss just because a side bet lost.
   const mainNet = state.hands.reduce((sum, h) => sum + (h.net ?? 0), 0)
-  const anyBlackjack = state.hands.some((h) => h.outcome === 'blackjack')
-  const tone = mainNet > 0 || anyBlackjack ? 'win' : mainNet < 0 ? 'lose' : 'push'
-  const headline = anyBlackjack
+  const blackjack = state.hands.find((h) => h.outcome === 'blackjack')
+  const tone = mainNet > 0 || blackjack ? 'win' : mainNet < 0 ? 'lose' : 'push'
+  const headline = blackjack
     ? 'BLACKJACK!'
     : mainNet > 0
       ? 'YOU WIN'
@@ -30,7 +33,9 @@ export function ResultOverlay({ state }: ResultOverlayProps) {
   const sideNet = state.sideResults.reduce((sum, r) => sum + r.net, 0)
   const insuranceNet = state.roundNet - mainNet - sideNet
 
-  const handLabel = anyBlackjack ? 'Blackjack 3:2' : mainNet > 0 ? 'Hand' : mainNet < 0 ? 'Hand' : 'Push'
+  const handLabel = blackjack
+    ? `Blackjack ${blackjackOdds(blackjackPayout(blackjack.cards, rules))}`
+    : mainNet !== 0 ? 'Hand' : 'Push'
 
   return (
     <div className={`result-overlay ${tone}`} role="status" aria-live="assertive">

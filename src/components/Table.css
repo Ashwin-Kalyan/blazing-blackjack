@@ -194,3 +194,14 @@
   flex-wrap: wrap;
   min-height: clamp(120px, 18vh, 180px);
 }
+
+.table-madness :is(.table-dealer, .player-hands, .hand) {
+  max-width: 100%;
+}
+
+.table-madness .cards {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 0.4rem;
+  max-width: 100%;
+}

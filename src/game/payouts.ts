@@ -1,15 +1,17 @@
 import type { Rules } from '../types'
 
 export const DEFAULT_RULES: Rules = {
+  mode: 'classic',
   numDecks: 6,
   hitSoft17: false, // dealer stands on all 17s (player-friendly default)
   blackjackPays: 1.5, // 3:2
   maxSplitHands: 4,
   doubleAfterSplit: true,
-  freeBetMode: false,
 }
 
-/** Side-bet stake limits as a multiple of the table minimum (purely cosmetic guidance). */
+export const MADNESS_SUITED_BLACKJACK_PAYS = 2
+export const PUSH_22_ODDS = 11
+
 export const STARTING_BANKROLL = 1000
 export const TABLE_MIN = 5
 export const TABLE_MAX = 500

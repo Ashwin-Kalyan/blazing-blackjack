@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import type { BlackjackApi } from '../hooks/useBlackjack'
 import type { Action } from '../game/strategy'
 import { CHIP_DENOMINATIONS, TABLE_MIN } from '../game/payouts'
+import { sideBetTotal } from '../game/sideBets'
 import { Chip } from './Chips'
 import './Controls.css'
 
@@ -12,6 +14,51 @@ interface ControlsProps {
   onOpenLoan: () => void
 }
 
+function MadnessDouble({ max, disabled, recommended, onDouble }: {
+  max: number
+  disabled: boolean
+  recommended: string
+  onDouble: (amount: number) => void
+}) {
+  const [amount, setAmount] = useState(String(max))
+
+  return (
+    <form
+      className="double-wager"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!disabled) onDouble(Number(amount))
+      }}
+    >
+      {max > 0 && (
+        <label>
+          <span aria-hidden>Add $</span>
+          <input
+            type="number"
+            inputMode="decimal"
+            min={0.01}
+            max={max}
+            step={0.01}
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+            disabled={disabled}
+            aria-label="Double down wager in dollars"
+            title={`Maximum $${max.toLocaleString()}`}
+            required
+          />
+        </label>
+      )}
+      <button
+        className={`btn ${recommended}`}
+        type="submit"
+        disabled={disabled || Number(amount) <= 0 || Number(amount) > max}
+      >
+        Double
+      </button>
+    </form>
+  )
+}
+
 export function Controls({
   api,
   selectedChip,
@@ -19,7 +66,10 @@ export function Controls({
   coachOn,
   onOpenLoan,
 }: ControlsProps) {
-  const { state, rules, advice, canDouble, canSplit, doubleIsFree, splitIsFree } = api
+  const {
+    state, rules, advice, canDouble, canSplit, doubleIsFree, splitIsFree, actionPending, maxDoubleAmount,
+  } = api
+  const madness = rules.mode === 'doubleDownMadness'
   const phase = state.phase
   const recommended: Action | null = coachOn && advice ? advice.action : null
   const actionGlow = (a: Action) => (recommended === a ? 'is-recommended' : '')
@@ -46,8 +96,7 @@ export function Controls({
 
   if (phase === 'betting') {
     const hasBet = state.mainBet > 0
-    const committed =
-      state.mainBet + state.sideBets.trilock + state.sideBets.fortune + state.sideBets.blazing
+    const committed = state.mainBet + sideBetTotal(state.sideBets)
     const canAllIn = state.bankroll - committed > 0
     return (
       <div className="controls">
@@ -63,7 +112,7 @@ export function Controls({
           ))}
         </div>
         <div className="action-row">
-          <button className="btn ghost" onClick={api.clearBets} disabled={!hasBet}>
+          <button className="btn ghost" onClick={api.clearBets} disabled={committed <= 0}>
             Clear
           </button>
           <button className="btn ghost" onClick={api.repeatBet}>
@@ -103,13 +152,14 @@ export function Controls({
   }
 
   // playerTurn (and transient dealing/dealerTurn — buttons disabled)
-  const live = phase === 'playerTurn'
+  const live = phase === 'playerTurn' && !actionPending
+  const activeHand = state.hands[state.activeHandIndex]
   return (
-    <div className="controls">
+    <div className={`controls ${madness ? 'controls-madness' : ''}`}>
       {coachOn && advice && live && (
         <p className="coach-line">
           Basic strategy: <strong>{advice.label}</strong>
-          {rules.freeBetMode && (
+          {rules.mode === 'freeBet' && (
             <em className="coach-caveat"> · Free Bet play differs (shows classic)</em>
           )}
         </p>
@@ -121,20 +171,32 @@ export function Controls({
         <button className={`btn ${actionGlow('S')}`} onClick={api.stand} disabled={!live}>
           Stand
         </button>
-        <button
-          className={`btn ${actionGlow('D')} ${doubleIsFree ? 'is-free' : ''}`}
-          onClick={api.double}
-          disabled={!live || !canDouble}
-        >
-          {doubleIsFree ? 'Free Double' : 'Double'}
-        </button>
-        <button
-          className={`btn ${actionGlow('P')} ${splitIsFree ? 'is-free' : ''}`}
-          onClick={api.split}
-          disabled={!live || !canSplit}
-        >
-          {splitIsFree ? 'Free Split' : 'Split'}
-        </button>
+        {madness ? (
+          <MadnessDouble
+            key={`${activeHand?.id}:${activeHand?.cards.length}:${maxDoubleAmount}`}
+            max={maxDoubleAmount}
+            disabled={!live || !canDouble}
+            recommended={actionGlow('D')}
+            onDouble={api.double}
+          />
+        ) : (
+          <>
+            <button
+              className={`btn ${actionGlow('D')} ${doubleIsFree ? 'is-free' : ''}`}
+              onClick={() => api.double()}
+              disabled={!live || !canDouble}
+            >
+              {doubleIsFree ? 'Free Double' : 'Double'}
+            </button>
+            <button
+              className={`btn ${actionGlow('P')} ${splitIsFree ? 'is-free' : ''}`}
+              onClick={api.split}
+              disabled={!live || !canSplit}
+            >
+              {splitIsFree ? 'Free Split' : 'Split'}
+            </button>
+          </>
+        )}
       </div>
     </div>
   )

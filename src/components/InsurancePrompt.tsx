@@ -7,9 +7,8 @@ interface InsurancePromptProps {
 }
 
 export function InsurancePrompt({ api }: InsurancePromptProps) {
-  const { state } = api
-  const max = Math.min(Math.floor(state.mainBet / 2), state.bankroll)
-  const step = max >= 20 ? 5 : 1
+  const { state, maxInsuranceAmount: max } = api
+  const step = state.mode === 'doubleDownMadness' ? 0.01 : max >= 20 ? 5 : 1
   const [amount, setAmount] = useState(max)
 
   if (state.phase !== 'insurance') return null

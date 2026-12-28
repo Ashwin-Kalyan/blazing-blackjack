@@ -1,5 +1,6 @@
 import type { SideBetKey } from '../types'
 import type { BlackjackApi } from '../hooks/useBlackjack'
+import { PUSH_22_ODDS } from '../game/payouts'
 import { ChipStack } from './Chips'
 import './BetSpots.css'
 
@@ -14,8 +15,13 @@ const SIDE_SPOTS: { key: SideBetKey; label: string; top: string }[] = [
   { key: 'blazing', label: 'Blazing 7s', top: '1000:1' },
 ]
 
+const PUSH_22_SPOT = [{ key: 'push22', label: 'Push 22', top: `${PUSH_22_ODDS}:1` }] as const
+
 /** Original stylized emblems for each proprietary side bet. */
 function SideBetLogo({ which }: { which: SideBetKey }) {
+  if (which === 'push22') {
+    return <span className="push22-mark" aria-hidden>22</span>
+  }
   if (which === 'trilock') {
     // TriLux mark — a beveled blue triangular frame.
     return (
@@ -110,13 +116,14 @@ function SideBetLogo({ which }: { which: SideBetKey }) {
 }
 
 export function BetSpots({ api, selectedChip }: BetSpotsProps) {
-  const { state, addToMain, addToSide } = api
+  const { state, rules, addToMain, addToSide } = api
   const betting = state.phase === 'betting'
+  const madness = rules.mode === 'doubleDownMadness'
 
   return (
     <div className="bet-spots">
       <div className="side-spots">
-        {SIDE_SPOTS.map((spot) => {
+        {(madness ? PUSH_22_SPOT : SIDE_SPOTS).map((spot) => {
           const amount = state.sideBets[spot.key]
           const result = state.sideResults.find((r) => r.key === spot.key)
           return (
@@ -155,7 +162,7 @@ export function BetSpots({ api, selectedChip }: BetSpotsProps) {
         aria-label={`Main bet${state.mainBet > 0 ? `, $${state.mainBet} placed` : ''}`}
       >
         <span className="spot-label">MAIN BET</span>
-        <span className="spot-top">Blackjack pays 3:2</span>
+        <span className="spot-top">{madness ? 'Suited blackjack pays 2:1' : 'Blackjack pays 3:2'}</span>
         {state.mainBet > 0 && <span className="spot-amount big">${state.mainBet}</span>}
         <ChipStack amount={state.mainBet} />
       </button>
