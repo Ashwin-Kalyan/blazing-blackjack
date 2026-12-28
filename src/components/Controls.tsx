@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { BlackjackApi } from '../hooks/useBlackjack'
 import type { Action } from '../game/strategy'
 import { CHIP_DENOMINATIONS, TABLE_MIN } from '../game/payouts'
+import { formatLoanAmount } from '../game/paydayLoan'
 import { sideBetTotal } from '../game/sideBets'
 import { Chip } from './Chips'
 import './Controls.css'
@@ -67,7 +68,7 @@ export function Controls({
   onOpenLoan,
 }: ControlsProps) {
   const {
-    state, rules, advice, canDouble, canSplit, doubleIsFree, splitIsFree, actionPending, maxDoubleAmount,
+    state, rules, loan, advice, canDouble, canSplit, doubleIsFree, splitIsFree, actionPending, maxDoubleAmount,
   } = api
   const madness = rules.mode === 'doubleDownMadness'
   const phase = state.phase
@@ -75,20 +76,17 @@ export function Controls({
   const actionGlow = (a: Action) => (recommended === a ? 'is-recommended' : '')
 
   const broke = state.bankroll < TABLE_MIN
-  const hasDebt = state.debt > 0
-  const repayAmount = Math.min(state.bankroll, state.debt)
-
   // Loan / repay row, shown between rounds when relevant.
-  const moneyRow = (broke || hasDebt) && (
+  const moneyRow = (broke || loan.repayableCents > 0) && (
     <div className="action-row secondary">
       {broke && (
         <button className="btn loan" onClick={onOpenLoan}>
           Take a Loan
         </button>
       )}
-      {hasDebt && state.bankroll > 0 && (
+      {loan.repayableCents > 0 && (
         <button className="btn ghost" onClick={api.repayLoan}>
-          Repay ${Math.round(repayAmount).toLocaleString()}
+          Repay {formatLoanAmount(loan.repayableCents)}
         </button>
       )}
     </div>

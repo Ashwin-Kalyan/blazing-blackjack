@@ -21,6 +21,15 @@ import {
 } from '../game/sideBets'
 import { blackjackOdds, blackjackPayout, madnessStrategy } from '../game/doubleDownMadness'
 import { countFreeBetTokens, isFreeDoubleEligible, isFreeSplitEligible } from '../game/freeBet'
+import {
+  PAYDAY_MAX,
+  PAYDAY_MIN,
+  formatLoanAmount,
+  openPaydayLoan,
+  repayPaydayLoans,
+  summarizePaydayLoans,
+  type PaydayLoan,
+} from '../game/paydayLoan'
 import { basicStrategy, type Advice } from '../game/strategy'
 import {
   DEFAULT_RULES,
@@ -32,12 +41,6 @@ import {
 const DEAL_GAP = 360
 const DEALER_GAP = 620
 const REVEAL_GAP = 480
-
-// Loan feature: a typical U.S. personal-loan APR. Interest compounds once a
-// year; in casino time a year passes every 5 minutes, so the balance steps up
-// quietly rather than ticking live.
-export const LOAN_APR = 0.125 // 12.5%
-const COMPOUND_INTERVAL_MS = 5 * 60 * 1000 // one yearly compounding every 5 minutes
 
 export interface GameState {
   mode: GameMode
@@ -56,10 +59,9 @@ export interface GameState {
   roundNet: number
   /** Realized session profit/loss, updated once per round at settlement. */
   sessionNet: number
-  /** Outstanding loan balance (principal + accrued interest). */
-  debt: number
-  /** Cumulative interest charged this session — subtracted from net proceeds. */
-  interestCost: number
+  loans: PaydayLoan[]
+  /** Finance charges already paid, tracked separately from outstanding charges. */
+  paidLoanChargeCents: number
   showResult: boolean
   penetration: number
   shuffling: boolean
@@ -83,8 +85,8 @@ function makeInitialState(mode: GameMode = 'classic'): GameState {
     message: 'Place your bets',
     roundNet: 0,
     sessionNet: 0,
-    debt: 0,
-    interestCost: 0,
+    loans: [],
+    paidLoanChargeCents: 0,
     showResult: false,
     penetration: 0,
     shuffling: false,
@@ -96,10 +98,15 @@ function startBetting(s: GameState, mode = s.mode, penetration = s.penetration):
     ...makeInitialState(mode),
     bankroll: s.bankroll,
     sessionNet: s.sessionNet,
-    debt: s.debt,
-    interestCost: s.interestCost,
+    loans: s.loans,
+    paidLoanChargeCents: s.paidLoanChargeCents,
     penetration,
   }
+}
+
+function loanRepaymentCapacity(s: GameState): number {
+  const committed = s.phase === 'betting' ? s.mainBet + sideBetTotal(s.sideBets) : 0
+  return Math.max(0, Math.floor((s.bankroll - committed) * 100 + 1e-8))
 }
 
 function maxMadnessDouble(hand: PlayerHand, bankroll: number): number {
@@ -134,6 +141,7 @@ export function useBlackjack(
 ) {
   const [state, setStateRaw] = useState<GameState>(makeInitialState)
   const [actionPending, setActionPending] = useState(false)
+  const [loanClock, setLoanClock] = useState(() => performance.now())
   const stateRef = useRef<GameState>(state)
   const shoeRef = useRef<Shoe | undefined>(undefined)
   const handIdRef = useRef(0)
@@ -774,50 +782,47 @@ export function useBlackjack(
 
   const takeLoan = useCallback(
     (amount: number) => {
+      if (!Number.isInteger(amount) || amount < PAYDAY_MIN || amount > PAYDAY_MAX) return
+      const now = performance.now()
       update((s) => {
         if (s.phase !== 'betting' && s.phase !== 'roundOver') return s
-        if (amount <= 0) return s
         return {
           ...s,
           bankroll: s.bankroll + amount,
-          debt: s.debt + amount,
-          message: `Borrowed $${amount.toLocaleString()} — interest is ticking`,
+          loans: [...s.loans, openPaydayLoan(amount, now)],
+          message: `Borrowed ${formatLoanAmount(amount * 100)}. Interest is accruing.`,
         }
       })
+      setLoanClock(now)
     },
     [update],
   )
 
   const repayLoan = useCallback(() => {
+    const now = performance.now()
     update((s) => {
       if (s.phase !== 'betting' && s.phase !== 'roundOver') return s
-      const pay = Math.min(s.bankroll, s.debt)
-      if (pay <= 0) return s
-      const debt = s.debt - pay < 0.01 ? 0 : s.debt - pay
+      const { remainingLoans, paidCents, paidChargeCents } = repayPaydayLoans(s.loans, loanRepaymentCapacity(s), now)
+      if (paidCents <= 0) return s
       return {
         ...s,
-        bankroll: s.bankroll - pay,
-        debt,
-        message: debt <= 0 ? 'Loan repaid in full' : `Repaid $${Math.round(pay).toLocaleString()}`,
+        bankroll: s.bankroll - paidCents / 100,
+        loans: remainingLoans,
+        paidLoanChargeCents: s.paidLoanChargeCents + paidChargeCents,
+        message: remainingLoans.length === 0 ? 'Loan balance paid in full' : `Repaid ${formatLoanAmount(paidCents)}`,
       }
     })
+    setLoanClock(now)
   }, [update])
 
-  // Compound one year of interest every 5 real minutes while a balance is owed.
+  const hasLoans = state.loans.length > 0
   useEffect(() => {
-    const id = setInterval(() => {
-      update((s) => {
-        if (s.debt <= 0) return s
-        const interest = s.debt * LOAN_APR
-        return {
-          ...s,
-          debt: s.debt + interest,
-          interestCost: s.interestCost + interest,
-        }
-      })
-    }, COMPOUND_INTERVAL_MS)
+    if (!hasLoans) return
+    const id = setInterval(() => setLoanClock(performance.now()), 1000)
     return () => clearInterval(id)
-  }, [update])
+  }, [hasLoans])
+
+  const loan = summarizePaydayLoans(state.loans, loanClock)
 
   // ---- Re-entrancy lock ---------------------------------------------------
   // One in-flight action holds the lock for its entire promise chain (including
@@ -933,6 +938,7 @@ export function useBlackjack(
     repeatBet,
     addFunds,
     // loans
+    loan: { ...loan, repayableCents: Math.min(loan.payoffCents, loanRepaymentCapacity(state)) },
     takeLoan,
     repayLoan,
     // derived

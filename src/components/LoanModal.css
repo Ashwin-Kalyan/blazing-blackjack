@@ -17,6 +17,8 @@
 
 .loan-card {
   width: min(400px, 100%);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -37,14 +39,6 @@
   text-align: center;
 }
 
-.loan-eyebrow {
-  font-family: 'DM Mono', monospace;
-  font-size: 0.62rem;
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
-  color: rgba(255, 138, 61, 0.8);
-}
-
 .loan-title {
   font-family: 'Cinzel', serif;
   font-weight: 900;
@@ -54,14 +48,6 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-}
-
-.loan-tag {
-  font-family: 'Outfit', sans-serif;
-  font-size: 0.8rem;
-  font-style: italic;
-  color: rgba(244, 236, 216, 0.6);
-  margin: 0.1rem 0 0;
 }
 
 .loan-rate {
@@ -125,6 +111,7 @@
 
 .loan-slider input[type='range'] {
   flex: 1;
+  min-width: 0;
   accent-color: var(--ember-glow);
   cursor: pointer;
 }
@@ -135,6 +122,37 @@
   color: var(--gold);
   min-width: 4.4rem;
   text-align: right;
+}
+
+.loan-details {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.loan-details div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.loan-details dd {
+  margin: 0;
+  font-family: 'DM Mono', monospace;
+}
+
+.loan-total {
+  border-top: 1px solid rgba(232, 196, 119, 0.25);
+  padding-top: 0.45rem;
+  color: var(--gold);
+}
+
+.loan-due {
+  margin: 0;
+  text-align: center;
+  color: var(--ember-glow);
+  font: 500 0.85rem 'DM Mono', monospace;
 }
 
 .loan-actions {
@@ -154,8 +172,13 @@
   transition: transform 0.14s ease, box-shadow 0.18s ease;
 }
 
-.loan-btn:hover {
+.loan-btn:hover:not(:disabled) {
   transform: translateY(-2px);
+}
+
+.loan-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .loan-btn.cancel {
@@ -175,7 +198,11 @@
   font-family: 'DM Mono', monospace;
   font-size: 0.62rem;
   line-height: 1.5;
-  color: rgba(244, 236, 216, 0.45);
+  color: rgba(244, 236, 216, 0.75);
   text-align: center;
   margin: 0;
+}
+
+.loan-fine a {
+  color: var(--gold);
 }

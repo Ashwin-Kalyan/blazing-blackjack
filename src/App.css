@@ -370,6 +370,14 @@
   color: rgba(244, 236, 216, 0.75);
 }
 
+.debt-readout {
+  background: transparent;
+  border: 0;
+  padding: 0 0 0 0.4rem;
+  cursor: pointer;
+  text-align: right;
+}
+
 .debt-readout .stat-label {
   color: rgba(255, 138, 61, 0.8);
 }
@@ -377,6 +385,13 @@
 .debt-value {
   color: var(--ember-glow);
   text-shadow: 0 0 16px rgba(255, 90, 54, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+
+.debt-detail {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  color: var(--cream);
   font-variant-numeric: tabular-nums;
 }
 

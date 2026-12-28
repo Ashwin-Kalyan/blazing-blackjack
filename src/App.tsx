@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { useBlackjack, LOAN_APR } from './hooks/useBlackjack'
+import { useBlackjack } from './hooks/useBlackjack'
+import { formatLoanAmount, formatLoanCountdown } from './game/paydayLoan'
 import { DEFAULT_RULES } from './game/payouts'
 import { sideBetTotal } from './game/sideBets'
 import { GameMenu } from './components/GameMenu'
@@ -76,7 +77,7 @@ export default function App() {
   const [coachOn, setCoachOn] = useState(true)
   const [paytableOpen, setPaytableOpen] = useState(false)
   const [cheatOpen, setCheatOpen] = useState(false)
-  const [loanOpen, setLoanOpen] = useState(false)
+  const [loanView, setLoanView] = useState<'offer' | 'balance' | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
 
   const openPaytable = () => {
@@ -88,7 +89,7 @@ export default function App() {
     setCheatOpen(true)
   }
 
-  const { state, rules, actionPending, penetration } = api
+  const { state, rules, actionPending, penetration, loan } = api
   const madness = rules.mode === 'doubleDownMadness'
   const freeBet = rules.mode === 'freeBet'
 
@@ -121,15 +122,14 @@ export default function App() {
     state.phase === 'betting' ? state.bankroll - committed : state.bankroll
 
   // Net proceeds = realized gambling P&L minus interest charged on any loans.
-  const net = state.sessionNet - state.interestCost
+  const net = state.sessionNet - (state.paidLoanChargeCents + loan.chargeCents) / 100
   const netRounded = Math.round(net)
   const netTone = netRounded > 0 ? 'up' : netRounded < 0 ? 'down' : 'flat'
   const netStr = `${netRounded > 0 ? '+' : netRounded < 0 ? '−' : ''}$${Math.abs(
     netRounded,
   ).toLocaleString()}`
 
-  const debt = state.debt
-  const aprPct = (LOAN_APR * 100).toFixed(1)
+  const loanDue = loan.secondsUntilDue === null ? null : formatLoanCountdown(loan.secondsUntilDue)
 
   const bankrollStr =
     availableChips < 0
@@ -248,19 +248,23 @@ export default function App() {
             </button>
           )}
 
-          {debt > 0 && (
-            <div
+          {loanDue && (
+            <button
+              type="button"
               className="stat-readout debt-readout"
-              title={`Loan balance — compounds yearly at ${aprPct}% APR (one year every 5 min)`}
-              aria-label={`Loan debt $${Math.round(debt).toLocaleString()} at ${aprPct}% APR`}
+              onClick={() => setLoanView('balance')}
+              title="View payday loan balance"
+              aria-haspopup="dialog"
+              aria-label={`View payday loan balance, ${formatLoanAmount(loan.payoffCents)} payoff, ${formatLoanAmount(loan.chargeCents)} interest, ${loanDue}`}
             >
               <span className="stat-label" aria-hidden>
-                DEBT · {aprPct}%
+                PAYDAY LOAN
               </span>
               <span className="stat-value debt-value" aria-hidden>
-                ${Math.round(debt).toLocaleString()}
+                {formatLoanAmount(loan.payoffCents)}
               </span>
-            </div>
+              <span className="debt-detail" aria-hidden>{formatLoanAmount(loan.chargeCents)} interest · {loanDue}</span>
+            </button>
           )}
 
           <div className="stat-readout" aria-label={`Net proceeds ${netStr}`}>
@@ -290,7 +294,7 @@ export default function App() {
           selectedChip={selectedChip}
           onSelectChip={setSelectedChip}
           coachOn={coachOn}
-          onOpenLoan={() => setLoanOpen(true)}
+          onOpenLoan={() => setLoanView('offer')}
         />
       </footer>
 
@@ -301,9 +305,12 @@ export default function App() {
         api={api}
       />
       <LoanModal
-        open={loanOpen}
-        onClose={() => setLoanOpen(false)}
+        view={loanView}
+        loan={loan}
+        canTransact={canEditRules}
+        onClose={() => setLoanView(null)}
         onBorrow={api.takeLoan}
+        onRepay={api.repayLoan}
       />
     </div>
   )
