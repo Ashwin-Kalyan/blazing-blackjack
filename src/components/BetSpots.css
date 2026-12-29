@@ -1,4 +1,6 @@
 .bet-spots {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -50,14 +52,15 @@
 }
 
 .bet-spot.side {
-  width: clamp(82px, 11.5vw, 116px);
-  height: clamp(82px, 11.5vw, 116px);
+  --spot-size: clamp(82px, min(11.5vw, 9svh), 116px);
+  width: var(--spot-size);
+  height: var(--spot-size);
   border-radius: 50%;
 }
 
 .bet-spot.main {
   width: clamp(190px, 32vw, 300px);
-  height: clamp(92px, 13vw, 116px);
+  height: clamp(82px, min(13vw, 9svh), 116px);
   border-radius: 80px;
   border-width: 2.5px;
 }
@@ -178,7 +181,7 @@
   background: rgba(6, 22, 14, 0.92);
 }
 
-.table-madness .side-spots:has(.spot-result) {
+.table-madness .side-spots {
   margin-bottom: 2rem;
 }
 

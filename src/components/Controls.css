@@ -8,10 +8,18 @@
 
 .chip-rack {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
   gap: clamp(0.45rem, 1.6vw, 0.9rem);
+  width: 100%;
   padding: 0.4rem 0.2rem 0.7rem;
+}
+
+.chip-rack .chip {
+  flex: 0 1 56px;
+  min-width: 0;
+  height: auto;
+  aspect-ratio: 1;
 }
 
 .action-row {
@@ -64,8 +72,8 @@
 }
 
 @media (max-width: 480px) {
-  .controls-madness .action-row { gap: 0.45rem; }
-  .controls-madness .btn { padding-inline: 0.8rem; }
+  .controls .action-row { gap: 0.45rem; }
+  .controls .btn { padding-inline: 0.8rem; }
 }
 
 .btn.loan {
@@ -91,18 +99,17 @@
   border: 1.5px solid rgba(232, 196, 119, 0.45);
   background: linear-gradient(180deg, rgba(36, 54, 44, 0.9), rgba(14, 26, 20, 0.95));
   cursor: pointer;
-  transition: transform 0.14s ease, box-shadow 0.18s ease, border-color 0.18s ease, opacity 0.18s;
+  transition: box-shadow 0.18s ease, border-color 0.18s ease, opacity 0.18s;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
 }
 
 .btn:hover:not(:disabled) {
-  transform: translateY(-2px);
   border-color: var(--gold);
   box-shadow: 0 10px 22px rgba(0, 0, 0, 0.5), 0 0 18px rgba(232, 196, 119, 0.22);
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(0);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
 .btn:disabled {

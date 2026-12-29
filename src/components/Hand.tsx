@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import type { PlayerHand } from '../types'
 import { handValue } from '../game/handValue'
 import { PlayingCard } from './Card'
@@ -31,7 +32,7 @@ export function DealerHand({ cards, revealed }: DealerHandProps) {
   const { total, soft, blackjack } = handValue(cards)
   const showValue = cards.length > 0 && (revealed || !cards.some((c) => c.faceDown))
   return (
-    <div className="hand dealer-hand">
+    <div className="hand dealer-hand" style={{ '--card-spaces': Math.max(0, cards.length - 1) } as CSSProperties}>
       <div className="cards">
         {cards.map((card) => (
           <PlayingCard key={card.id} card={card} />
@@ -64,6 +65,7 @@ export function PlayerHandView({ hand, active, showResult, showDoubleMarker }: P
       className={`hand player-hand ${active ? 'is-active' : ''} ${
         hand.outcome ? `outcome-${hand.outcome}` : ''
       }`}
+      style={{ '--card-spaces': Math.max(0, hand.cards.length - 1) } as CSSProperties}
     >
       <div className="cards">
         {hand.cards.map((card) => (

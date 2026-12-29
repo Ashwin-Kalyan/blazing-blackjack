@@ -1,20 +1,31 @@
 .hand {
+  --overlap: clamp(20px, 2.4vw, 30px);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.4rem;
   position: relative;
+  width: calc(var(--table-card-width) + (var(--table-card-width) - var(--overlap)) * var(--card-spaces));
+  max-width: 100%;
+  min-width: 0;
 }
 
 .cards {
   display: flex;
-  flex-direction: row;
-  /* Overlap cards slightly like a real fan. */
-  --overlap: clamp(20px, 2.4vw, 30px);
+  justify-content: safe center;
+  width: 100%;
+  min-height: var(--table-card-height);
+  /* Narrow fans expose the rank even as the hands share a row. */
+  --fan-step: clamp(12px, (100% - var(--table-card-width)) / max(1, var(--card-spaces)), var(--table-card-width) - var(--overlap));
 }
 
 .cards > .card:not(:first-child) {
-  margin-left: calc(var(--overlap) * -1);
+  margin-left: calc(var(--fan-step) - var(--table-card-width));
+}
+
+.cards:has(.card:nth-child(5)) {
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .value-badge {
@@ -46,6 +57,7 @@
 .hand-footer {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 0.5rem;
 }
 
@@ -69,6 +81,12 @@
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+}
+
+@media (max-width: 600px) {
+  .hand-footer { gap: 0.25rem; }
+  .hand-bet { font-size: 0.7rem; }
+  .free-chip .gold-token { width: 1rem; }
 }
 
 .free-chip {

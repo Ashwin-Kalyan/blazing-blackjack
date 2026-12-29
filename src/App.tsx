@@ -8,6 +8,7 @@ import { Table } from './components/Table'
 import { Controls } from './components/Controls'
 import { Paytable } from './components/Paytable'
 import { CheatSheet } from './components/CheatSheet'
+import { History } from './components/History'
 import { LoanModal } from './components/LoanModal'
 import './App.css'
 
@@ -77,6 +78,7 @@ export default function App() {
   const [coachOn, setCoachOn] = useState(true)
   const [paytableOpen, setPaytableOpen] = useState(false)
   const [cheatOpen, setCheatOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [loanView, setLoanView] = useState<'offer' | 'balance' | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
 
@@ -87,6 +89,11 @@ export default function App() {
   const openCheat = () => {
     setPaytableOpen(false)
     setCheatOpen(true)
+  }
+  const openHistory = () => {
+    setPaytableOpen(false)
+    setCheatOpen(false)
+    setHistoryOpen(true)
   }
 
   const { state, rules, actionPending, penetration, loan } = api
@@ -220,9 +227,19 @@ export default function App() {
             Paytables
           </button>
 
+          <button
+            className="pill-toggle"
+            type="button"
+            onClick={openHistory}
+            aria-haspopup="dialog"
+            aria-controls="round-history"
+          >
+            History
+          </button>
+
           {confirmReset ? (
             <span className="reset-confirm">
-              <span className="reset-q">Wipe all?</span>
+              <span className="reset-q">Reset game and history?</span>
               <button
                 className="pill-toggle danger"
                 disabled={actionPending}
@@ -242,7 +259,7 @@ export default function App() {
               className="pill-toggle"
               disabled={actionPending}
               onClick={() => setConfirmReset(true)}
-              title="Wipe balance, debt and net — restart from scratch"
+              title="Reset balance, debt, net and round history"
             >
               Reset
             </button>
@@ -304,6 +321,7 @@ export default function App() {
         onClose={() => setCheatOpen(false)}
         api={api}
       />
+      <History open={historyOpen} onClose={() => setHistoryOpen(false)} rounds={api.history} />
       <LoanModal
         view={loanView}
         loan={loan}

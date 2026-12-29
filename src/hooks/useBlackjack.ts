@@ -32,6 +32,16 @@ import {
 } from '../game/paydayLoan'
 import { basicStrategy, type Advice } from '../game/strategy'
 import {
+  clearRoundHistory,
+  HISTORY_KEY_PREFIX,
+  loadRoundHistory,
+  readRoundReceipt,
+  storeRoundReceipt,
+  type DrawMove,
+  type RoundMove,
+  type RoundReceipt,
+} from '../game/roundHistory'
+import {
   DEFAULT_RULES,
   STARTING_BANKROLL,
   TABLE_MIN,
@@ -54,6 +64,7 @@ export interface GameState {
   insuranceBet: number
   insuranceOffered: boolean
   sideResults: SideBetResult[]
+  roundMoves: RoundMove[]
   message: string
   /** Net bankroll change accumulated across the current round (for the result banner). */
   roundNet: number
@@ -82,6 +93,7 @@ function makeInitialState(mode: GameMode = 'classic'): GameState {
     insuranceBet: 0,
     insuranceOffered: false,
     sideResults: [],
+    roundMoves: [],
     message: 'Place your bets',
     roundNet: 0,
     sessionNet: 0,
@@ -140,6 +152,7 @@ export function useBlackjack(
   madnessDecks = 6,
 ) {
   const [state, setStateRaw] = useState<GameState>(makeInitialState)
+  const [history, setHistory] = useState(loadRoundHistory)
   const [actionPending, setActionPending] = useState(false)
   const [loanClock, setLoanClock] = useState(() => performance.now())
   const stateRef = useRef<GameState>(state)
@@ -147,6 +160,25 @@ export function useBlackjack(
   const handIdRef = useRef(0)
   const busyRef = useRef(false)
   const lastBetsRef = useRef<Partial<Record<GameMode, { main: number; side: SideBets }>>>({})
+
+  useEffect(() => {
+    function syncHistory({ key, newValue, storageArea }: StorageEvent) {
+      if (storageArea !== localStorage) return
+      if (key === null) {
+        setHistory([])
+        return
+      }
+      if (!key.startsWith(HISTORY_KEY_PREFIX)) return
+      const id = key.slice(HISTORY_KEY_PREFIX.length)
+      const round = readRoundReceipt(key, newValue)
+      setHistory((rounds) => {
+        const rest = rounds.filter((entry) => entry.id !== id)
+        return round ? [round, ...rest].sort((a, b) => b.finishedAt - a.finishedAt) : rest
+      })
+    }
+    window.addEventListener('storage', syncHistory)
+    return () => window.removeEventListener('storage', syncHistory)
+  }, [])
 
   const madness = state.mode === 'doubleDownMadness'
   const freeBet = state.mode === 'freeBet'
@@ -191,13 +223,16 @@ export function useBlackjack(
   // ---- Card drawing helpers ----------------------------------------------
 
   const drawToPlayer = useCallback(
-    (handIndex: number, faceDown = false) => {
-      const card = shoeRef.current!.draw(faceDown)
+    (handIndex: number, move?: DrawMove) => {
+      const card = shoeRef.current!.draw()
       update((s) => {
         const hands = s.hands.map((h, i) =>
           i === handIndex ? { ...h, cards: [...h.cards, card] } : h,
         )
-        return { ...s, hands, penetration: shoeRef.current!.penetration }
+        const roundMoves = move
+          ? [...s.roundMoves, { ...move, handId: hands[handIndex].id, card }]
+          : s.roundMoves
+        return { ...s, hands, roundMoves, penetration: shoeRef.current!.penetration }
       })
       return card
     },
@@ -240,33 +275,48 @@ export function useBlackjack(
   }, [update])
 
   const finishRound = useCallback((hands: PlayerHand[], payouts: number, net: number, message: string) => {
-    update((s) => {
-      const { total, blackjack } = handValue(s.dealer.cards)
-      // Madness can end before the player gets a second card.
-      const incompleteOpeningResults = s.mode === 'doubleDownMadness' && hands[0].cards.length < 2
-        ? evaluateSideBets(hands[0].cards, s.dealer.cards[0], s.sideBets, blackjack ? 'refund' : 'loss')
-        : []
-      const closingSideResults = [
-        ...incompleteOpeningResults,
-        ...evaluatePush22(total, s.sideBets.push22),
-        ...evaluatePotOfGold(countFreeBetTokens(hands), blackjack, s.sideBets.potOfGold),
-      ]
-      const roundNet = s.roundNet + net + closingSideResults.reduce((sum, result) => sum + result.net, 0)
-      const sideReturn = closingSideResults.reduce((sum, result) => sum + result.bet + result.net, 0)
-      return {
-        ...s,
-        hands,
-        sideResults: [...s.sideResults, ...closingSideResults],
-        bankroll: s.bankroll + payouts + sideReturn,
-        roundNet,
-        sessionNet: s.sessionNet + roundNet,
-        phase: 'roundOver',
-        showResult: true,
-        shuffling: false,
-        message,
-      }
+    const s = stateRef.current
+    const { total, blackjack } = handValue(s.dealer.cards)
+    // Madness can end before the player gets a second card.
+    const incompleteOpeningResults = s.mode === 'doubleDownMadness' && hands[0].cards.length < 2
+      ? evaluateSideBets(hands[0].cards, s.dealer.cards[0], s.sideBets, blackjack ? 'refund' : 'loss')
+      : []
+    const closingSideResults = [
+      ...incompleteOpeningResults,
+      ...evaluatePush22(total, s.sideBets.push22),
+      ...evaluatePotOfGold(countFreeBetTokens(hands), blackjack, s.sideBets.potOfGold),
+    ]
+    const sideResults = [...s.sideResults, ...closingSideResults]
+    const roundNet = s.roundNet + net + closingSideResults.reduce((sum, result) => sum + result.net, 0)
+    const sideReturn = closingSideResults.reduce((sum, result) => sum + result.bet + result.net, 0)
+    commit({
+      ...s,
+      hands,
+      sideResults,
+      bankroll: s.bankroll + payouts + sideReturn,
+      roundNet,
+      sessionNet: s.sessionNet + roundNet,
+      phase: 'roundOver',
+      showResult: true,
+      shuffling: false,
+      message,
     })
-  }, [update])
+
+    const finishedAt = Date.now()
+    const receipt: RoundReceipt = {
+      id: `${finishedAt}-${Math.random().toString(36).slice(2)}`,
+      finishedAt,
+      mode: s.mode,
+      dealerCards: s.dealer.cards,
+      hands,
+      moves: s.roundMoves,
+      sideResults,
+      insuranceBet: s.insuranceBet,
+      net: roundNet,
+    }
+    storeRoundReceipt(receipt)
+    setHistory((rounds) => [receipt, ...rounds])
+  }, [commit])
 
   const settle = useCallback(() => {
     const s = stateRef.current
@@ -339,7 +389,7 @@ export function useBlackjack(
       if (stateRef.current.hands[idx].fromSplit && stateRef.current.hands[idx].cards.length === 1) {
         update((s) => ({ ...s, activeHandIndex: idx }))
         await sleep(DEAL_GAP)
-        drawToPlayer(idx)
+        drawToPlayer(idx, { type: 'splitDraw' })
         await sleep(DEAL_GAP)
         const hand = stateRef.current.hands[idx]
         const total = handValue(hand.cards).total
@@ -449,6 +499,7 @@ export function useBlackjack(
         ...st,
         bankroll: st.bankroll - bet,
         insuranceBet: bet,
+        roundMoves: [...st.roundMoves, { type: 'insurance', wager: bet }],
         phase: 'dealing',
         message: bet > 0 ? `Insurance: $${bet}` : 'Insurance declined',
       }))
@@ -461,7 +512,12 @@ export function useBlackjack(
   const declineInsurance = useCallback(async () => {
     const s = stateRef.current
     if (s.phase !== 'insurance') return
-    update((st) => ({ ...st, phase: 'dealing', message: 'Insurance declined' }))
+    update((st) => ({
+      ...st,
+      phase: 'dealing',
+      message: 'Insurance declined',
+      roundMoves: [...st.roundMoves, { type: 'insurance', wager: 0 }],
+    }))
     await sleep(200)
     await finishOpening()
   }, [finishOpening, update])
@@ -503,6 +559,7 @@ export function useBlackjack(
       insuranceBet: 0,
       insuranceOffered: false,
       sideResults: [],
+      roundMoves: [],
       roundNet: 0,
       showResult: false,
       shuffling,
@@ -526,6 +583,10 @@ export function useBlackjack(
     await sleep(DEAL_GAP)
     drawToDealer(true)
     await sleep(DEAL_GAP)
+    update((st) => ({
+      ...st,
+      roundMoves: [{ type: 'deal', cards: st.hands[0].cards, dealerUp: st.dealer.cards[0], wager: st.mainBet }],
+    }))
 
     // Madness gets its second player card on a hit or double.
     if (!madness && settleOpeningSideBets()) await sleep(REVEAL_GAP)
@@ -555,8 +616,8 @@ export function useBlackjack(
     await advanceHand()
   }, [advanceHand, update])
 
-  const playCard = useCallback(async (idx: number, endAfterDraw = false) => {
-    drawToPlayer(idx)
+  const playCard = useCallback(async (idx: number, move: Extract<DrawMove, { type: 'hit' | 'double' }>) => {
+    drawToPlayer(idx, move)
     await sleep(DEAL_GAP)
     const hand = stateRef.current.hands[idx]
     const { total, blackjack } = handValue(hand.cards)
@@ -569,20 +630,24 @@ export function useBlackjack(
     }
 
     const aceStart = madness && hand.cards[0].rank === 'A'
-    if (endAfterDraw || aceStart || total > 21 || (!madness && total === 21)) {
+    const classicEnd = !madness && (move.type === 'double' || total === 21)
+    if (classicEnd || aceStart || total > 21) {
       await endHand(idx)
     }
   }, [drawToPlayer, endHand, madness, payBlackjack, settleOpeningSideBets])
 
   const hit = useCallback(async () => {
     if (stateRef.current.phase !== 'playerTurn') return
-    await playCard(stateRef.current.activeHandIndex)
+    await playCard(stateRef.current.activeHandIndex, { type: 'hit' })
   }, [playCard])
 
   const stand = useCallback(async () => {
-    if (stateRef.current.phase !== 'playerTurn') return
-    await endHand(stateRef.current.activeHandIndex)
-  }, [endHand])
+    const s = stateRef.current
+    if (s.phase !== 'playerTurn') return
+    const handId = s.hands[s.activeHandIndex].id
+    update((st) => ({ ...st, roundMoves: [...st.roundMoves, { type: 'stand', handId }] }))
+    await endHand(s.activeHandIndex)
+  }, [endHand, update])
 
   const double = useCallback(async (amount?: number) => {
     if (stateRef.current.phase !== 'playerTurn') return
@@ -611,7 +676,7 @@ export function useBlackjack(
           : h,
       ),
     }))
-    await playCard(idx, !madness)
+    await playCard(idx, { type: 'double', wager, free })
   }, [freeBet, madness, playCard, rules.doubleAfterSplit, update])
 
   const split = useCallback(async () => {
@@ -653,6 +718,9 @@ export function useBlackjack(
       return {
         ...st,
         hands,
+        roundMoves: [...st.roundMoves, {
+          type: 'split', cards: hand.cards, handId: hand.id, newHandId: handB.id, wager, free: freeSplit,
+        }],
         bankroll: st.bankroll - (freeSplit ? 0 : wager),
         message: freeSplit ? 'Free Split!' : 'Split!',
       }
@@ -660,7 +728,7 @@ export function useBlackjack(
 
     // Deal the second card to the first split hand.
     await sleep(DEAL_GAP)
-    drawToPlayer(idx)
+    drawToPlayer(idx, { type: 'splitDraw' })
     await sleep(DEAL_GAP)
     const dealt = stateRef.current.hands[idx]
     const total = handValue(dealt.cards).total
@@ -763,11 +831,13 @@ export function useBlackjack(
     update((s) => ({ ...s, showResult: false }))
   }, [update])
 
-  // Wipe everything — balances, debt, session net — and deal from a fresh shoe.
+  // Reset balances, debt, session net and history, and deal from a fresh shoe.
   const resetGame = useCallback(() => {
     if (busyRef.current) return
     lastBetsRef.current = {}
     shoeRef.current = new Shoe(rules.numDecks)
+    clearRoundHistory()
+    setHistory([])
     commit(makeInitialState(stateRef.current.mode))
   }, [commit, rules.numDecks])
 
@@ -916,6 +986,7 @@ export function useBlackjack(
 
   return {
     state,
+    history,
     rules,
     // lifecycle
     deal: locked.deal,

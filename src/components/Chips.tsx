@@ -26,12 +26,12 @@ interface ChipProps {
   disabled?: boolean
 }
 
-export function Chip({ value, size = 56, selected, onClick, disabled }: ChipProps) {
+export function Chip({ value, size, selected, onClick, disabled }: ChipProps) {
   const Tag = onClick ? 'button' : 'div'
   return (
     <Tag
       className={`chip ${chipClassFor(value)} ${selected ? 'is-selected' : ''}`}
-      style={{ width: size, height: size }}
+      style={size === undefined ? undefined : { width: size, height: size }}
       onClick={onClick}
       disabled={onClick ? disabled : undefined}
       aria-label={`$${value} chip`}

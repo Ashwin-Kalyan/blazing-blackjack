@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { BlackjackApi } from '../hooks/useBlackjack'
 import type { Rules } from '../types'
 import { DealerHand, PlayerHandView } from './Hand'
@@ -63,7 +64,18 @@ export function Table({ api, selectedChip }: TableProps) {
   const { state, rules } = api
   const madness = rules.mode === 'doubleDownMadness'
   const revealed = state.phase === 'dealerTurn' || state.phase === 'roundOver'
-  const showCards = state.dealer.cards.length > 0 || state.hands.length > 0
+  const handsRef = useRef<HTMLDivElement>(null)
+  const { activeHandIndex, hands } = state
+
+  useEffect(() => {
+    const lane = handsRef.current
+    const hand = lane?.children[activeHandIndex]
+    if (!lane || !hand || lane.scrollWidth <= lane.clientWidth) return
+    const visible = lane.getBoundingClientRect()
+    const active = hand.getBoundingClientRect()
+    if (active.left < visible.left) lane.scrollLeft -= visible.left - active.left
+    else if (active.right > visible.right) lane.scrollLeft += active.right - visible.right
+  }, [activeHandIndex, hands.length])
 
   return (
     <div className={`table ${madness ? 'table-madness' : ''}`}>
@@ -87,22 +99,20 @@ export function Table({ api, selectedChip }: TableProps) {
         </div>
 
         <div className="table-player">
-          {showCards && state.hands.length > 0 && (
-            <div className="player-hands">
-              {state.hands.map((hand, i) => (
-                <PlayerHandView
-                  key={hand.id}
-                  hand={hand}
-                  active={state.phase === 'playerTurn' && i === state.activeHandIndex}
-                  showResult={state.phase === 'roundOver' || (madness && hand.outcome === 'blackjack')}
-                  showDoubleMarker={!madness}
-                />
-              ))}
-            </div>
-          )}
-
-          <BetSpots api={api} selectedChip={selectedChip} />
+          <div className="player-hands" ref={handsRef}>
+            {hands.map((hand, i) => (
+              <PlayerHandView
+                key={hand.id}
+                hand={hand}
+                active={state.phase === 'playerTurn' && i === activeHandIndex}
+                showResult={state.phase === 'roundOver' || (madness && hand.outcome === 'blackjack')}
+                showDoubleMarker={!madness}
+              />
+            ))}
+          </div>
         </div>
+
+        <BetSpots api={api} selectedChip={selectedChip} />
 
         {state.phase === 'insurance' && <InsurancePrompt api={api} />}
         <ResultOverlay state={state} rules={rules} />
