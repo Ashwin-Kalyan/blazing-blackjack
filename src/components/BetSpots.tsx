@@ -11,6 +11,8 @@ interface BetSpotsProps {
   selectedChip: number
 }
 
+const mainBetCurrency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+
 const SIDE_SPOTS: Record<SideBetKey, { label: string; top: string }> = {
   trilock: { label: 'TriLux', top: `${TRILUX_PAYOUTS.straightFlush.odds}:1` },
   fortune: { label: 'Fortune', top: `${FORTUNE_PAYOUTS.suitedSevens.odds}:1` },
@@ -126,6 +128,7 @@ export function BetSpots({ api, selectedChip }: BetSpotsProps) {
   const madness = rules.mode === 'doubleDownMadness'
   const freeBet = rules.mode === 'freeBet'
   const tokenCount = countFreeBetTokens(state.hands)
+  const mainBetAmount = state.mainBet > 0 ? mainBetCurrency.format(state.mainBet) : null
 
   return (
     <div className="bet-spots">
@@ -170,11 +173,11 @@ export function BetSpots({ api, selectedChip }: BetSpotsProps) {
         className={`bet-spot main ${state.mainBet > 0 ? 'is-funded' : ''}`}
         disabled={!betting}
         onClick={() => addToMain(selectedChip)}
-        aria-label={`Main bet${state.mainBet > 0 ? `, $${state.mainBet} placed` : ''}`}
+        aria-label={mainBetAmount ? `Main bet, ${mainBetAmount} placed` : 'Main bet'}
       >
         <span className="spot-label">MAIN BET</span>
         <span className="spot-top">{madness ? 'Suited blackjack pays 2:1' : 'Blackjack pays 3:2'}</span>
-        {state.mainBet > 0 && <span className="spot-amount big">${state.mainBet}</span>}
+        {mainBetAmount && <span className="spot-amount big">{mainBetAmount}</span>}
         <ChipStack amount={state.mainBet} />
       </button>
     </div>
